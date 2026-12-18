@@ -1,0 +1,65 @@
+# Architecture
+
+## Overview
+
+```
+Browser (Next.js pages + client components)
+   │  server components / server actions ──► Supabase Postgres (RLS as the signed-in user)
+   │  client components ──────────────────► Supabase Realtime (row changes, broadcast, presence)
+   └─ guest links /g/[token] ─────────────► guest_rundown(token) RPC (no account)
+```
+
+There is no separate API server. Server components and server actions use the server Supabase client, which carries the user's session cookie, so row-level security decides what each request can see or change.
+
+## Data model
+
+Defined in `supabase/migrations/`. Types for supabase-js are in `src/lib/database.types.ts`.
+
+| Table | Purpose |
+| --- | --- |
+| `profiles` | One per auth user (email, display name). Created by trigger on sign-up. |
+| `workspaces` | The tenant and future billing unit. Created only via `create_workspace(name)`. |
+| `workspace_members` | User + role (`owner`, `editor`, `viewer`). A workspace always keeps one owner. |
+| `workspace_invites` | Pending invites by email; turned into memberships when that email signs up. Use `invite_member()`. |
+| `projects` | One per event or show. |
+| `rundowns` | A run of show in a project: `scheduled_start`, `target_end`, `status`. |
+| `rundown_columns` | User-defined columns (`text`, `number`, `time`, `person`, `dropdown`), ordered by `position`. New rundowns get Audio, Video, Lighting. |
+| `rundown_items` | Rows, ordered by `position`. `kind` is `item` or `header`. Built-in fields: `title`, `duration_seconds`, `notes`. Custom column values live in `cells` as `{ [column_id]: value }`. |
+| `rundown_live_state` | One row per rundown (created by trigger): current item, when it started, the caller, and accumulated over/under. Drives every follow view. |
+| `guest_links` | Revocable read-only links with a `view` of `follow`, `timer`, or `display`. |
+
+Every content row has `workspace_id`. On child tables a trigger copies it from the parent, so clients never set it themselves.
+
+## Access rules
+
+- Members of a workspace can read everything in it. Owners and editors can write. Owners manage members and the workspace.
+- Policies call `is_member(ws)`, `can_edit(ws)`, `is_owner(ws)` (security definer, so they don't recurse through RLS).
+- Guests never read tables directly. `/g/[token]` calls `guest_rundown(token)`, which returns the rundown, visible columns, items, and live state, or null if the link is unknown, expired, or revoked.
+- The UI hiding a button is never the only check. If something must be prevented, add or tighten a policy and a test for it.
+
+## Ordering
+
+Rows and columns use fractional indexes (`src/lib/ordering.ts`). Moving a row writes one `position` value. Always sort with `byPosition`, never `localeCompare`.
+
+## Timing
+
+`src/lib/timing.ts` holds all timing math as pure functions: planned starts, totals, over/under, projected starts in live mode, elapsed and remaining time, and duration parsing and formatting. Every view uses it, so fix timing bugs there and add a test in `timing.test.ts`.
+
+Rules: headers have no duration. Planned start = scheduled start + durations above. When the caller advances, add (actual − planned) of the finished item to `accumulated_offset_seconds`.
+
+## Real-time
+
+`rundowns`, `rundown_columns`, `rundown_items`, and `rundown_live_state` are in the `supabase_realtime` publication, so clients can subscribe to `postgres_changes` filtered by `rundown_id`. Realtime respects RLS. Use a channel named `rundown:<id>` for broadcast and presence. Timers must compute from `item_started_at` (server time) and correct for the device's clock offset.
+
+## Code layout
+
+| Path | What lives there |
+| --- | --- |
+| `src/app/` | `/app` workspaces, `/w/[id]` projects, `/w/[id]/members`, `/p/[id]` rundowns, `/r/[id]` rundown, `/g/[token]` guest view, `/login`, `/auth/*` |
+| `src/lib/supabase/` | `server.ts` (server components/actions), `client.ts` (browser, Realtime), `proxy.ts` (session refresh) |
+| `src/proxy.ts` | Next.js proxy (formerly middleware): refreshes the session, redirects signed-out users to `/login` |
+| `src/lib/auth.ts` | `requireUser()`, `getRole()`, `canEdit()` |
+| `src/lib/timing.ts`, `ordering.ts` | Shared pure logic |
+| `src/components/ui.tsx` | Minimal shared UI primitives |
+
+Next.js 16 note: this version has breaking changes from older Next.js (proxy instead of middleware, async `params`/`cookies`, Cache Components on). Read `node_modules/next/dist/docs/` before using an unfamiliar API.

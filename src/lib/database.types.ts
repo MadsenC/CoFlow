@@ -1,0 +1,165 @@
+// Database types for supabase-js.
+// Hand-written to match supabase/migrations. Once a Supabase project is linked, regenerate with:
+//   pnpm db:types
+// and keep the named exports at the bottom of this file.
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+type Table<Row, Required extends keyof Row = never> = {
+  Row: Row;
+  Insert: Partial<Row> & Pick<Row, Required>;
+  Update: Partial<Row>;
+  Relationships: [];
+};
+
+export type WorkspaceRole = "owner" | "editor" | "viewer";
+export type RundownStatus = "draft" | "live" | "done";
+export type ColumnType = "text" | "number" | "time" | "person" | "dropdown";
+export type ItemKind = "item" | "header";
+export type GuestView = "follow" | "timer" | "display";
+
+export type Profile = {
+  id: string;
+  email: string;
+  display_name: string | null;
+  created_at: string;
+};
+export type Workspace = {
+  id: string;
+  name: string;
+  plan: string;
+  created_by: string | null;
+  created_at: string;
+};
+export type WorkspaceMember = {
+  workspace_id: string;
+  user_id: string;
+  role: WorkspaceRole;
+  created_at: string;
+};
+export type WorkspaceInvite = {
+  id: string;
+  workspace_id: string;
+  email: string;
+  role: WorkspaceRole;
+  invited_by: string | null;
+  created_at: string;
+};
+export type Project = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  event_date: string | null;
+  venue: string | null;
+  notes: string | null;
+  time_zone: string;
+  created_at: string;
+  updated_at: string;
+};
+export type Rundown = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  scheduled_start: string | null;
+  target_end: string | null;
+  status: RundownStatus;
+  created_at: string;
+  updated_at: string;
+};
+export type RundownColumn = {
+  id: string;
+  workspace_id: string;
+  rundown_id: string;
+  name: string;
+  type: ColumnType;
+  options: Json;
+  width: number;
+  position: string;
+  hidden: boolean;
+  created_at: string;
+};
+export type RundownItem = {
+  id: string;
+  workspace_id: string;
+  rundown_id: string;
+  position: string;
+  kind: ItemKind;
+  title: string;
+  duration_seconds: number;
+  notes: string;
+  cells: Json;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type RundownLiveState = {
+  rundown_id: string;
+  workspace_id: string;
+  current_item_id: string | null;
+  item_started_at: string | null;
+  show_started_at: string | null;
+  caller_id: string | null;
+  accumulated_offset_seconds: number;
+  updated_at: string;
+};
+export type GuestLink = {
+  id: string;
+  workspace_id: string;
+  rundown_id: string;
+  token: string;
+  view: GuestView;
+  label: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+/** Shape returned by the guest_rundown(token) RPC. */
+export type GuestRundown = {
+  view: GuestView;
+  rundown: Omit<Rundown, "workspace_id">;
+  columns: Omit<RundownColumn, "workspace_id">[];
+  items: Omit<RundownItem, "workspace_id" | "updated_by">[];
+  live: Omit<RundownLiveState, "workspace_id" | "caller_id"> | null;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: Table<Profile, "id" | "email">;
+      workspaces: Table<Workspace, "name">;
+      workspace_members: Table<WorkspaceMember, "workspace_id" | "user_id">;
+      workspace_invites: Table<WorkspaceInvite, "workspace_id" | "email">;
+      projects: Table<Project, "workspace_id" | "name">;
+      // workspace_id is filled from the parent row by a trigger.
+      rundowns: Table<Rundown, "project_id" | "name">;
+      rundown_columns: Table<RundownColumn, "rundown_id" | "name" | "position">;
+      rundown_items: Table<RundownItem, "rundown_id" | "position">;
+      rundown_live_state: Table<RundownLiveState, "rundown_id">;
+      guest_links: Table<GuestLink, "rundown_id">;
+    };
+    Views: Record<never, never>;
+    Functions: {
+      create_workspace: { Args: { ws_name: string }; Returns: string };
+      invite_member: {
+        Args: { ws: string; invite_email: string; invite_role: WorkspaceRole };
+        Returns: undefined;
+      };
+      guest_rundown: { Args: { link_token: string }; Returns: Json };
+      workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
+      is_member: { Args: { ws: string }; Returns: boolean };
+      can_edit: { Args: { ws: string }; Returns: boolean };
+      is_owner: { Args: { ws: string }; Returns: boolean };
+    };
+    Enums: {
+      workspace_role: WorkspaceRole;
+      rundown_status: RundownStatus;
+      column_type: ColumnType;
+      item_kind: ItemKind;
+      guest_view: GuestView;
+    };
+    CompositeTypes: Record<never, never>;
+  };
+};
