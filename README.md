@@ -1,36 +1,31 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CoFlow
 
-## Getting Started
+A live run of show for event and broadcast crews. Build the rundown, call the show, and every crew device follows along in real time.
 
-First, run the development server:
+Stack: Next.js 16 (App Router, TypeScript, Tailwind 4) and Supabase (Postgres with row-level security, Auth, Realtime).
+
+## Run it locally
+
+Needs Node 22+, pnpm 10+, and Docker (for the local Supabase stack).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+pnpm db:start                 # starts local Supabase and applies supabase/migrations
+cp .env.example .env.local    # paste the API URL and publishable (or anon) key printed by db:start
+pnpm dev                      # open http://127.0.0.1:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Sign-in emails go to the local mail catcher that `db:start` prints (Mailpit, usually http://127.0.0.1:54324).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
 
-## Learn More
+CI runs the same on every pull request.
 
-To learn more about Next.js, take a look at the following resources:
+## Docs
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): data model, access rules, real-time, and where code goes
+- [CONTRIBUTING.md](CONTRIBUTING.md): workflow and conventions, including how parallel workstreams split the code
