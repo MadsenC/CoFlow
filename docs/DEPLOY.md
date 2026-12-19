@@ -11,8 +11,9 @@ Production runs on Supabase (database, auth, realtime) and Vercel (the Next.js a
 3. **Authentication → URL Configuration**
    - Site URL: your production URL, e.g. `https://coflow.vercel.app`
    - Redirect URLs: `https://coflow.vercel.app/**` and, for Vercel previews, `https://*-<your-vercel-team>.vercel.app/**`
-4. **Authentication → Emails**: the built-in mailer is rate-limited (a few emails an hour). Before inviting more than a handful of testers, add custom SMTP (for example Resend or Postmark).
-5. **Project Settings → API Keys**: copy the project URL and the publishable key (or the legacy anon key).
+4. **Authentication → Emails → Templates**: paste `supabase/templates/magic_link.html` into both **Magic link** and **Confirm signup**, with the subject "Your CoFlow sign-in link". The default templates use a PKCE link that only works in the browser that asked for it, so links opened from a phone's mail app fail. These link straight to `/auth/confirm` with a token hash and include a 6-digit code (set **Email OTP length** to 6) that people can type on the sign-in page instead.
+5. **Authentication → Emails → SMTP**: the built-in mailer is rate-limited (a few emails an hour). Before inviting more than a handful of testers, add custom SMTP (for example Resend or Postmark).
+6. **Project Settings → API Keys**: copy the project URL and the publishable key (or the legacy anon key).
 
 ## 2. Vercel project
 
