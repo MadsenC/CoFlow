@@ -101,6 +101,8 @@ export type RundownLiveState = {
   show_started_at: string | null;
   caller_id: string | null;
   accumulated_offset_seconds: number;
+  /** Live state before the last cue, used by live_back to undo it. */
+  undo_state: Json | null;
   updated_at: string;
 };
 export type GuestLink = {
@@ -122,7 +124,7 @@ export type GuestRundown = {
   rundown: Omit<Rundown, "workspace_id">;
   columns: Omit<RundownColumn, "workspace_id">[];
   items: Omit<RundownItem, "workspace_id" | "updated_by">[];
-  live: Omit<RundownLiveState, "workspace_id" | "caller_id"> | null;
+  live: Omit<RundownLiveState, "workspace_id" | "caller_id" | "undo_state"> | null;
 };
 
 export type Database = {
@@ -148,6 +150,13 @@ export type Database = {
         Returns: undefined;
       };
       guest_rundown: { Args: { link_token: string }; Returns: Json };
+      server_now: { Args: Record<string, never>; Returns: string };
+      live_take_control: { Args: { rid: string }; Returns: RundownLiveState };
+      live_release_control: { Args: { rid: string }; Returns: RundownLiveState };
+      live_cue: { Args: { rid: string; target: string | null }; Returns: RundownLiveState };
+      live_next: { Args: { rid: string }; Returns: RundownLiveState };
+      live_back: { Args: { rid: string }; Returns: RundownLiveState };
+      live_reset: { Args: { rid: string }; Returns: RundownLiveState };
       workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
       is_member: { Args: { ws: string }; Returns: boolean };
       can_edit: { Args: { ws: string }; Returns: boolean };
