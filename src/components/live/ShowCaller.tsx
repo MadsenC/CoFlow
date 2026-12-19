@@ -1,6 +1,7 @@
 "use client";
 // Live show page: the caller cues items; everyone else follows the current item automatically.
 
+import { columnCellText } from "@/lib/show-views";
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 import { plainText } from "@/lib/rich-text";
 import { RichText } from "@/components/RichText";
@@ -34,11 +35,6 @@ type Props = {
 };
 
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
-
-function cellText(value: unknown): string {
-  if (value == null) return "";
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
-}
 
 export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
   const { rundown, columns, items, live, status, peers, applyLive } = useRundownSync(initial, me);
@@ -262,7 +258,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
                 {visibleColumns.length > 0 && (
                   <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
                     {visibleColumns.map((c) => {
-                      const text = cellText((item.cells as Record<string, unknown> | null)?.[c.id]);
+                      const text = columnCellText(c, item, timeZone);
                       return text ? (
                         <div key={c.id} className="flex gap-1">
                           <dt className="font-medium text-muted">{c.name}:</dt>

@@ -6,7 +6,7 @@ import { byPosition, positionBetween } from "@/lib/ordering";
 export type EditorRundown = Pick<Rundown, "id" | "name" | "scheduled_start" | "target_end" | "status"> & Partial<Pick<Rundown, "settings">>;
 export type EditorColumn = Pick<RundownColumn, "id" | "name" | "type" | "options" | "width" | "position" | "hidden">;
 export type EditorItem = Pick<RundownItem, "id" | "position" | "kind" | "title" | "duration_seconds" | "notes" | "cells"> &
-  Partial<Pick<RundownItem, "color" | "hard_start" | "title_row" | "floated" | "locked" | "hidden" | "target_seconds" | "hide_time">>;
+  Partial<Pick<RundownItem, "color" | "hard_start" | "title_row" | "floated" | "locked" | "hidden" | "target_seconds" | "hide_time" | "actual_seconds" | "actual_started_at">>;
 
 export type EditorState = {
   rundown: EditorRundown;

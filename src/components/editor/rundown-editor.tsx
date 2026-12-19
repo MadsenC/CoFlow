@@ -76,7 +76,7 @@ const VIEW_LINKS = [
   ["print", "Print / PDF", "Paper copy of the rundown"],
 ] as const;
 
-const COLUMN_ICONS: Partial<Record<ColumnType, string>> = { text: "≡", number: "#", dropdown: "▾", time: "◷" };
+const COLUMN_ICONS: Partial<Record<ColumnType, string>> = { text: "≡", number: "#", dropdown: "▾", time: "◷", person: "@", timestamp: "◉", over_under: "±" };
 
 /** Current time, ticking every second while `active`. 0 until mounted (avoids hydration drift). */
 function useNow(active: boolean) {
@@ -386,6 +386,19 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   function deleteItem(item: EditorItem, verb = "Archived") {
     if (item.locked) return;
     void archiveRows([item], verb);
+  }
+
+  const loggedCount = items.filter((i) => i.actual_seconds != null).length;
+
+  async function clearActuals() {
+    setError(null);
+    const before = items.filter((i) => i.actual_seconds != null || i.actual_started_at != null);
+    before.forEach((i) => dispatch({ type: "item/upsert", item: { ...i, actual_seconds: null, actual_started_at: null } }));
+    const res = await actions.clearActuals(rundown.id).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Couldn't clear." }));
+    if (res.error) {
+      before.forEach((item) => dispatch({ type: "item/upsert", item }));
+      setError(res.error);
+    }
   }
 
   function exportInput(): ExportInput {
@@ -745,7 +758,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
           <ViewsMenu rundownId={rundown.id} editable={editable} onExport={(kind) => (kind === "csv" ? exportCsv : exportWord)(exportInput())} onImport={(f) => void importCsv(f)} />
-          <SettingsMenu settings={settings} editable={editable} onChange={patchSettings} />
+          <SettingsMenu settings={settings} editable={editable} loggedCount={loggedCount} onChange={patchSettings} onClearActuals={() => void clearActuals()} />
           <ThemeToggle />
         </div>
       </header>
@@ -808,6 +821,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               <CollapseIcon open={allCollapsed} /> {allCollapsed ? "Expand all" : "Collapse all"}
             </button>
           )}
+          <HistoryMenu rundownId={rundown.id} columns={columns} timeZone={timeZone} />
           <ArchivedMenu rundownId={rundown.id} version={archiveVersion} editable={editable} onRestore={restoreEntry} onDeleted={() => setArchiveVersion((v) => v + 1)} />
           <PersonalViewMenu
             columns={columns.filter((c) => !c.hidden)}
@@ -1587,9 +1601,174 @@ function ArchivedMenu({ rundownId, version, editable, onRestore, onDeleted }: { 
   );
 }
 
-/** Rundown settings shared by everyone: which clocks the header shows and row numbering. */
-function SettingsMenu({ settings, editable, onChange }: { settings: RundownSettings; editable: boolean; onChange: (patch: Partial<RundownSettings>) => void }) {
+const FIELD_LABELS: Record<string, string> = {
+  title: "title",
+  name: "name",
+  duration_seconds: "duration",
+  notes: "notes",
+  color: "color",
+  hard_start: "fixed start",
+  title_row: "title row",
+  floated: "float",
+  locked: "lock",
+  hidden: "hidden",
+  target_seconds: "target length",
+  hide_time: "hide start time",
+  kind: "row type",
+  type: "column type",
+  width: "width",
+  options: "options",
+};
+
+function historyValue(field: string, v: Json | undefined, timeZone: string): string {
+  if (v == null || v === "") return "empty";
+  if ((field === "duration_seconds" || field === "target_seconds") && typeof v === "number") return formatDuration(v);
+  if (field === "hard_start" && typeof v === "string") return formatClock(Date.parse(v), timeZone, false);
+  if (typeof v === "boolean") return v ? "on" : "off";
+  if (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) return formatClock(Date.parse(v), timeZone);
+  const text = typeof v === "string" ? plainText(v) : JSON.stringify(v);
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+}
+
+/** One line per changed field, in plain words. */
+export function describeChanges(changes: Json, columnName: (id: string) => string, timeZone: string): string[] {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes)) return [];
+  const out: string[] = [];
+  for (const [field, pair] of Object.entries(changes)) {
+    if (!Array.isArray(pair)) continue;
+    const [before, after] = pair as [Json, Json];
+    if (field === "position") {
+      out.push("moved");
+      continue;
+    }
+    if (field === "cells") {
+      const o = (before && typeof before === "object" && !Array.isArray(before) ? before : {}) as Record<string, Json>;
+      const n = (after && typeof after === "object" && !Array.isArray(after) ? after : {}) as Record<string, Json>;
+      for (const key of new Set([...Object.keys(o), ...Object.keys(n)])) {
+        if (JSON.stringify(o[key]) === JSON.stringify(n[key])) continue;
+        out.push(`${columnName(key)}: ${historyValue("cell", o[key], timeZone)} → ${historyValue("cell", n[key], timeZone)}`);
+      }
+      continue;
+    }
+    const label = FIELD_LABELS[field] ?? field;
+    out.push(`${label}: ${historyValue(field, before, timeZone)} → ${historyValue(field, after, timeZone)}`);
+  }
+  return out;
+}
+
+function timeAgo(iso: string, now: number) {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+/** Who changed what, newest first. */
+function HistoryMenu({ rundownId, columns, timeZone }: { rundownId: string; columns: EditorColumn[]; timeZone: string }) {
   const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<actions.HistoryEntry[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [now, setNow] = useState(0);
+  const anchor = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void actions.listHistory(rundownId).then((res) => {
+      if (!alive) return;
+      setNow(Date.now());
+      setEntries(res.entries ?? []);
+      setMore((res.entries?.length ?? 0) === 50);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open, rundownId]);
+  const colName = (id: string) => columns.find((c) => c.id === id)?.name ?? "A deleted column";
+  async function loadMore() {
+    const last = entries?.at(-1);
+    if (!last) return;
+    const res = await actions.listHistory(rundownId, last.id);
+    setEntries((e) => [...(e ?? []), ...(res.entries ?? [])]);
+    setMore((res.entries?.length ?? 0) === 50);
+  }
+  return (
+    <>
+      <button ref={anchor} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${buttonStyles.secondary} rounded-full`}>
+        <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+          <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+        History
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <div className="w-96">
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Edit history</div>
+          {entries == null ? (
+            <p className="px-3 py-2 text-sm text-muted">Loading…</p>
+          ) : entries.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-muted">No edits yet. Every change to rows and columns shows up here.</p>
+          ) : (
+            <ul className="max-h-[60vh] overflow-y-auto">
+              {entries.map((e) => {
+                const what = e.entity === "column" ? "column" : e.kind === "header" ? "segment" : "row";
+                const name = plainText(e.label ?? "") || `Untitled ${what}`;
+                const lines = e.action === "update" ? describeChanges(e.changes, colName, timeZone) : [];
+                const verb = e.action === "insert" ? "added" : e.action === "delete" ? "removed" : "edited";
+                return (
+                  <li key={e.id} className="rounded-md px-3 py-2 hover:bg-surface-3">
+                    <div className="flex items-baseline gap-2 text-sm">
+                      <span className="min-w-0 flex-1 truncate">
+                        <span className="font-medium">{e.actorName ?? "Someone"}</span> <span className="text-muted">{verb} {what}</span> “{name}”
+                      </span>
+                      <span className="shrink-0 text-[11px] text-faint" title={new Date(e.at).toLocaleString()}>
+                        {timeAgo(e.at, now)}
+                      </span>
+                    </div>
+                    {lines.length > 0 && (
+                      <ul className="mt-0.5 space-y-0.5">
+                        {lines.slice(0, 4).map((l, i) => (
+                          <li key={i} className="truncate text-xs text-muted">
+                            {l}
+                          </li>
+                        ))}
+                        {lines.length > 4 && <li className="text-xs text-faint">+{lines.length - 4} more</li>}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+              {more && (
+                <li>
+                  <button type="button" onClick={() => void loadMore()} className="w-full rounded-md px-3 py-2 text-center text-xs text-accent hover:bg-accent/10">
+                    Load older edits
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** Rundown settings shared by everyone: which clocks the header shows and row numbering. */
+function SettingsMenu({
+  settings,
+  editable,
+  loggedCount,
+  onChange,
+  onClearActuals,
+}: {
+  settings: RundownSettings;
+  editable: boolean;
+  loggedCount: number;
+  onChange: (patch: Partial<RundownSettings>) => void;
+  onClearActuals: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const toggle = (key: "showPlanned" | "showOverUnder" | "showTimeOfDay" | "rowNumbers") => editable && onChange({ [key]: settings[key] === false });
   return (
@@ -1633,6 +1812,25 @@ function SettingsMenu({ settings, editable, onChange }: { settings: RundownSetti
               className="w-20 rounded-md border border-line bg-bg px-2 py-0.5 text-right font-mono text-xs outline-none focus:border-accent"
             />
           </label>
+          <div className="my-1 h-px bg-line" />
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Logged times</div>
+          <p className="px-3 pb-1 text-xs text-muted">
+            {loggedCount === 0 ? "Nothing logged yet. Cueing the show records how long each item really ran." : `${loggedCount} ${loggedCount === 1 ? "item has" : "items have"} a logged actual time.`}
+          </p>
+          {editable && loggedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmClear) return setConfirmClear(true);
+                setConfirmClear(false);
+                onClearActuals();
+              }}
+              onBlur={() => setConfirmClear(false)}
+              className="mx-1.5 mb-1 rounded-md px-1.5 py-1 text-left text-sm text-live hover:bg-live/10"
+            >
+              {confirmClear ? "Click again to clear all logged times" : "Clear logged times"}
+            </button>
+          )}
           {!editable && <p className="px-3 pt-1 pb-2 text-xs text-muted">Only editors can change these.</p>}
         </div>
       </Popover>

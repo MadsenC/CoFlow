@@ -1,4 +1,4 @@
-import { cellOf, cellText, formatClockTime, formatDate, overUnderLabel } from "@/lib/show-views";
+import { columnCellText, formatClockTime, formatDate, overUnderLabel } from "@/lib/show-views";
 import { RichText } from "@/components/RichText";
 import { computeTimings, formatDuration, plannedOverUnderSeconds, totalDurationSeconds } from "@/lib/timing";
 import { PrintButton } from "./PrintButton";
@@ -76,7 +76,7 @@ export function PrintView({ data }: { data: ViewData }) {
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono tabular-nums">{formatDuration(item.duration_seconds)}</td>
                   {data.columns.map((c) => (
-                    <td key={c.id} className="py-1.5 pr-2 whitespace-pre-line"><RichText value={cellText(cellOf(item.cells, c.id))} /></td>
+                    <td key={c.id} className="py-1.5 pr-2 whitespace-pre-line"><RichText value={columnCellText(c, item, tz)} /></td>
                   ))}
                 </tr>
               );

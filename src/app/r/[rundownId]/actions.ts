@@ -4,13 +4,13 @@
 // and rolls back if the result has an error. RLS decides who may write; these actions only
 // whitelist fields and turn "0 rows updated" (no edit rights) into an error.
 import { requireUser } from "@/lib/auth";
-import { ROW_COLORS, type ColumnType, type Json, type RowColor, type RundownArchiveEntry, type RundownSettings } from "@/lib/database.types";
+import { ROW_COLORS, type ColumnType, type Json, type RowColor, type RundownArchiveEntry, type RundownHistoryEntry, type RundownSettings } from "@/lib/database.types";
 import type { ColumnPatch, ItemPatch, RundownPatch } from "@/components/editor/rundown-state";
 
 export type ActionResult = { error?: string };
 
 const NO_ACCESS = "You don't have permission to edit this rundown.";
-const COLUMN_TYPES: ColumnType[] = ["text", "number", "time", "person", "dropdown"];
+const COLUMN_TYPES: ColumnType[] = ["text", "number", "time", "person", "dropdown", "timestamp", "over_under"];
 
 function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): Pick<T, K> {
   const out = {} as Pick<T, K>;
@@ -234,4 +234,30 @@ export async function importRows(
       .insert(input.items.map((i) => ({ ...i, title: i.title.slice(0, 500), notes: i.notes.slice(0, 20000), rundown_id: rundownId, updated_by: userId })))
       .select("id"),
   );
+}
+
+/** Clear every logged actual duration on the rundown, before a new run. */
+export async function clearActuals(rundownId: string): Promise<ActionResult & { cleared?: number }> {
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase.rpc("clear_actuals", { rid: rundownId });
+  if (error) return { error: error.message };
+  return { cleared: data ?? 0 };
+}
+
+export type HistoryEntry = RundownHistoryEntry & { actorName: string | null };
+
+/** The latest edits, newest first. Pass the last id you have to load older ones. */
+export async function listHistory(rundownId: string, beforeId?: number): Promise<ActionResult & { entries?: HistoryEntry[] }> {
+  const { supabase } = await requireUser();
+  let q = supabase.from("rundown_history").select("id, rundown_id, entity, entity_id, action, label, kind, changes, actor, at").eq("rundown_id", rundownId);
+  if (beforeId) q = q.lt("id", beforeId);
+  const { data, error } = await q.order("id", { ascending: false }).limit(50);
+  if (error) return { error: error.message };
+  const ids = [...new Set((data ?? []).map((e) => e.actor).filter((a): a is string => !!a))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: people } = await supabase.from("profiles").select("id, display_name, email").in("id", ids);
+    for (const p of people ?? []) names.set(p.id, p.display_name || p.email || "Someone");
+  }
+  return { entries: (data ?? []).map((e) => ({ ...e, actorName: e.actor ? (names.get(e.actor) ?? null) : null })) };
 }

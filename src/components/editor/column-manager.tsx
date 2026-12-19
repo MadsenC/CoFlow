@@ -13,9 +13,11 @@ import { verticalOnly } from "./dnd";
 export const COLUMN_TYPE_LABELS: Record<ColumnType, string> = {
   text: "Text",
   number: "Number",
-  time: "Time",
+  time: "Preset time",
   person: "Person",
   dropdown: "Dropdown",
+  timestamp: "Timestamp (stamp the clock)",
+  over_under: "Over/Under (logged actual)",
 };
 
 type Props = {

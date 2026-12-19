@@ -14,7 +14,7 @@ type Table<Row, Required extends keyof Row = never> = {
 
 export type WorkspaceRole = "owner" | "editor" | "viewer";
 export type RundownStatus = "draft" | "live" | "done";
-export type ColumnType = "text" | "number" | "time" | "person" | "dropdown";
+export type ColumnType = "text" | "number" | "time" | "person" | "dropdown" | "timestamp" | "over_under";
 export type ItemKind = "item" | "header";
 export type GuestView = "follow" | "timer" | "display" | "prompter";
 
@@ -101,6 +101,9 @@ export type RundownItem = {
   target_seconds: number | null;
   /** Leave the start time blank on this row. */
   hide_time: boolean;
+  /** Logged by the show caller: how long the item really ran, and when it started. */
+  actual_seconds: number | null;
+  actual_started_at: string | null;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
@@ -121,6 +124,19 @@ export type RundownArchiveEntry = {
   label: string;
   archived_by: string | null;
   archived_at: string;
+};
+export type RundownHistoryEntry = {
+  id: number;
+  rundown_id: string;
+  entity: "item" | "column";
+  entity_id: string;
+  action: "insert" | "update" | "delete";
+  label: string | null;
+  kind: string | null;
+  /** For updates: field -> [old, new]. */
+  changes: Json;
+  actor: string | null;
+  at: string;
 };
 export const ROW_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
 export type RowColor = (typeof ROW_COLORS)[number];
@@ -192,6 +208,7 @@ export type Database = {
       rundown_columns: Table<RundownColumn, "rundown_id" | "name" | "position">;
       rundown_items: Table<RundownItem, "rundown_id" | "position">;
       rundown_archive: Table<RundownArchiveEntry & { workspace_id: string }, "rundown_id" | "kind" | "payload">;
+      rundown_history: Table<RundownHistoryEntry & { workspace_id: string }, "rundown_id" | "entity" | "entity_id" | "action">;
       item_private_notes: Table<{ item_id: string; user_id: string; workspace_id: string; body: string; updated_at: string }, "item_id">;
       rundown_live_state: Table<RundownLiveState, "rundown_id">;
       guest_links: Table<GuestLink, "rundown_id">;
@@ -216,6 +233,7 @@ export type Database = {
       archive_items: { Args: { rid: string; item_ids: string[]; entry_label?: string }; Returns: string };
       archive_column: { Args: { cid: string }; Returns: string };
       restore_archive: { Args: { aid: string }; Returns: Json };
+      clear_actuals: { Args: { rid: string }; Returns: number };
       set_item_cell: { Args: { item_id: string; column_id: string; cell_value: Json }; Returns: boolean };
       workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
       is_member: { Args: { ws: string }; Returns: boolean };

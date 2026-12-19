@@ -2,7 +2,7 @@
 // PDF goes through the print view, where the browser's "Save as PDF" keeps the layout.
 import { toCsv } from "@/lib/csv";
 import { plainText } from "@/lib/rich-text";
-import { cellOf, cellText } from "@/lib/show-views";
+import { columnCellText } from "@/lib/show-views";
 import { formatClock, formatDuration } from "@/lib/timing";
 import type { EditorColumn, EditorItem } from "./rundown-state";
 
@@ -27,7 +27,7 @@ function table({ items, columns, numbers, starts, timeZone }: ExportInput): stri
       item.kind === "item" ? formatDuration(item.duration_seconds ?? 0) : "",
       start == null || item.hide_time ? "" : formatClock(start, timeZone, false),
       plainText(item.notes ?? ""),
-      ...cols.map((c) => plainText(cellText(cellOf(item.cells, c.id)))),
+      ...cols.map((c) => plainText(columnCellText(c, item, timeZone))),
     ];
   });
   return [head, ...body];

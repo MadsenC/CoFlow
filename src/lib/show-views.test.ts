@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatDuration } from "./timing";
-import { cellOf, cellText, formatClockTime, nowNext, overUnderLabel, timerPhase } from "./show-views";
+import { cellOf, cellText, columnCellText, formatClockTime, nowNext, overUnderLabel, timerPhase } from "./show-views";
 
 describe("nowNext", () => {
   const items = [
@@ -57,5 +57,15 @@ describe("cells", () => {
     expect(cellText(cellOf(cells, "c4"))).toBe("");
     expect(cellText(cellOf(cells, "missing"))).toBe("");
     expect(cellOf(null, "c1")).toBeUndefined();
+  });
+});
+
+describe("columnCellText", () => {
+  it("formats timestamps and over/under", () => {
+    const item = { cells: { ts: "2026-12-19T19:05:09Z", n: 3 }, kind: "item", duration_seconds: 60, actual_seconds: 75 };
+    expect(columnCellText({ id: "ts", type: "timestamp" }, item, "UTC")).toBe("7:05:09 PM");
+    expect(columnCellText({ id: "x", type: "over_under" }, item, "UTC")).toBe("+0:15");
+    expect(columnCellText({ id: "x", type: "over_under" }, { ...item, actual_seconds: null }, "UTC")).toBe("");
+    expect(columnCellText({ id: "n", type: "number" }, item, "UTC")).toBe("3");
   });
 });

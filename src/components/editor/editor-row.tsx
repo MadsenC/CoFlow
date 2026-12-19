@@ -316,7 +316,7 @@ export function Row({
       {!isBand &&
         columns.map((c) => (
           <td key={c.id} className={`${cell} px-0.5`}>
-            <CustomCell column={c} value={cells[c.id]} row={index} label={`${c.name} for ${label}`} disabled={!canEdit} onCommit={(v) => setCell(item, c.id, v)} />
+            <CustomCell column={c} item={item} timeZone={timeZone} value={cells[c.id]} row={index} label={`${c.name} for ${label}`} disabled={!canEdit} onCommit={(v) => setCell(item, c.id, v)} />
           </td>
         ))}
 
@@ -602,8 +602,28 @@ export function Popover({ anchor, open, onClose, align = "start", children }: { 
   );
 }
 
-function CustomCell({ column, value, row, label, disabled, onCommit }: { column: EditorColumn; value: Json | undefined; row: number; label: string; disabled: boolean; onCommit: (value: Json | null) => void }) {
+function CustomCell({
+  column,
+  item,
+  timeZone,
+  value,
+  row,
+  label,
+  disabled,
+  onCommit,
+}: {
+  column: EditorColumn;
+  item: EditorItem;
+  timeZone: string;
+  value: Json | undefined;
+  row: number;
+  label: string;
+  disabled: boolean;
+  onCommit: (value: Json | null) => void;
+}) {
   const text = value == null ? "" : String(value);
+  if (column.type === "over_under") return <OverUnderCell item={item} />;
+  if (column.type === "timestamp") return <TimestampCell value={text} timeZone={timeZone} row={row} col={column.id} label={label} disabled={disabled} onCommit={onCommit} />;
   if (column.type === "dropdown")
     return <SelectCell value={text} options={dropdownOptions(column)} row={row} col={column.id} label={label} disabled={disabled} onCommit={(v) => onCommit(v || null)} />;
   return (
@@ -626,6 +646,44 @@ function CustomCell({ column, value, row, label, disabled, onCommit }: { column:
         onCommit(trimmed);
       }}
     />
+  );
+}
+
+/** Logged actual run time against the plan. Filled in by the show caller's cues. */
+function OverUnderCell({ item }: { item: EditorItem }) {
+  if (item.kind !== "item" || item.actual_seconds == null) return <span className="block px-2 py-1.5 text-sm text-faint">—</span>;
+  const delta = item.actual_seconds - (item.duration_seconds ?? 0);
+  const tone = delta > 0 ? "text-live" : delta < 0 ? "text-ok" : "text-muted";
+  return (
+    <span className="flex items-baseline gap-2 px-2 py-1.5 font-mono text-sm tabular-nums" title={`Ran ${formatDuration(item.actual_seconds)} against ${formatDuration(item.duration_seconds ?? 0)} planned`}>
+      <span>{formatDuration(item.actual_seconds)}</span>
+      <span className={`text-xs ${tone}`}>{delta === 0 ? "on time" : `${delta > 0 ? "+" : "−"}${formatDuration(Math.abs(delta))}`}</span>
+    </span>
+  );
+}
+
+/** Click to stamp the current clock time; click the stamp to clear it. */
+function TimestampCell({ value, timeZone, row, col, label, disabled, onCommit }: { value: string; timeZone: string; row: number; col: string; label: string; disabled: boolean; onCommit: (value: Json | null) => void }) {
+  const ms = value ? Date.parse(value) : NaN;
+  const shown = Number.isFinite(ms) ? formatClock(ms, timeZone) : "";
+  return (
+    <button
+      type="button"
+      data-cell={`${row}:${col}`}
+      aria-label={shown ? `${label}: ${shown}. Click to clear.` : `Stamp ${label}`}
+      disabled={disabled}
+      onClick={() => onCommit(shown ? null : new Date().toISOString())}
+      className={`group/ts m-0.5 flex w-[calc(100%-4px)] items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors ${shown ? "font-mono tabular-nums hover:bg-surface-3" : "text-faint hover:bg-accent/10 hover:text-accent"} disabled:pointer-events-none`}
+    >
+      {shown ? (
+        <>
+          {shown}
+          <span className="ml-auto hidden text-xs text-faint group-hover/ts:inline">Clear</span>
+        </>
+      ) : (
+        <span className={disabled ? "" : "opacity-0 group-hover/ts:opacity-100 focus-visible:opacity-100"}>◷ Stamp</span>
+      )}
+    </button>
   );
 }
 

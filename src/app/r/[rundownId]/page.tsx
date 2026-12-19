@@ -13,7 +13,7 @@ export default async function RundownPage({ params }: PageProps<"/r/[rundownId]"
       .eq("id", rundownId)
       .maybeSingle(),
     supabase.from("rundown_columns").select("id, name, type, options, width, position, hidden").eq("rundown_id", rundownId),
-    supabase.from("rundown_items").select("id, position, kind, title, duration_seconds, notes, cells, color, hard_start, title_row, floated, locked, hidden, target_seconds, hide_time").eq("rundown_id", rundownId),
+    supabase.from("rundown_items").select("id, position, kind, title, duration_seconds, notes, cells, color, hard_start, title_row, floated, locked, hidden, target_seconds, hide_time, actual_seconds, actual_started_at").eq("rundown_id", rundownId),
     supabase
       .from("rundown_live_state")
       .select("current_item_id, item_started_at, accumulated_offset_seconds")
