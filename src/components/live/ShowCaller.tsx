@@ -63,6 +63,8 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
 
   const remaining = liveForTiming ? remainingSeconds(items, liveForTiming, now) : null;
   const elapsed = liveForTiming ? elapsedSeconds(liveForTiming, now) : null;
+  const currentDuration = current?.duration_seconds ?? 0;
+  const progress = elapsed != null && currentDuration > 0 ? Math.min(1, Math.max(0, elapsed / currentDuration)) : elapsed != null ? 1 : 0;
   const overUnder =
     live && showStarted
       ? liveForTiming
@@ -135,17 +137,24 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
   }, []);
 
   return (
-    <div className="min-h-screen bg-neutral-50">
+    <div className="min-h-screen bg-surface-2">
       <ConnectionBanner status={status} />
 
-      <section className="sticky top-0 z-10 border-b border-neutral-200 bg-white/95 px-6 py-4 backdrop-blur">
+      <section className="sticky top-0 z-10 border-b border-line bg-surface/95 px-6 py-4 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-start justify-between gap-6">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
-              {current ? "On now" : showStarted ? "Show ended" : "Not started"}
+            <p className="flex items-center gap-2 text-xs font-semibold tracking-widest uppercase">
+              {current ? (
+                <>
+                  <span className="size-2 animate-pulse rounded-full bg-live" aria-hidden />
+                  <span className="text-live">On now</span>
+                </>
+              ) : (
+                <span className="text-muted">{showStarted ? "Show ended" : "Not started"}</span>
+              )}
             </p>
-            <h2 className="truncate text-2xl font-semibold">{current?.title || (current ? "Untitled" : rundown.name)}</h2>
-            <p className="mt-1 truncate text-sm text-neutral-500">
+            <h2 className="mt-1 truncate text-3xl font-semibold tracking-tight">{current?.title || (current ? "Untitled" : rundown.name)}</h2>
+            <p className="mt-1 truncate text-sm text-muted">
               {next ? <>Next: {next.title || "Untitled"}</> : current ? "Last item" : null}
             </p>
           </div>
@@ -155,12 +164,13 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
             <Stat
               label="Remaining"
               value={remaining != null ? formatDuration(remaining) : "–:––"}
-              className={remaining != null && remaining < 0 ? "text-red-600" : ""}
+              big
+              className={remaining != null && remaining < 0 ? "text-live" : remaining != null && remaining <= 30 ? "text-warn" : "text-accent"}
             />
             <Stat
               label="Over/under"
               value={overUnder != null ? formatOverUnder(overUnder) : "–"}
-              className={overUnder != null && overUnder > 0 ? "text-red-600" : overUnder != null && overUnder < 0 ? "text-emerald-700" : ""}
+              className={overUnder != null && overUnder > 0 ? "text-live" : overUnder != null && overUnder < 0 ? "text-ok" : ""}
             />
             <Stat label={showStarted ? "Projected end" : "Planned end"} value={formatClock(projectedEnd, timeZone) || "–"} />
           </dl>
@@ -169,7 +179,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
         <div className="mx-auto mt-4 flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-sm">
             <PresenceAvatars peers={peers} callerId={callerId} />
-            <span className="text-neutral-600">
+            <span className="text-muted">
               {iAmCaller ? "You are calling the show." : callerName ? `${callerName} is calling the show.` : "Nobody is calling the show."}
             </span>
           </div>
@@ -197,9 +207,14 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
           )}
         </div>
         {error && (
-          <p role="alert" className="mx-auto mt-2 max-w-6xl text-sm text-red-600">
+          <p role="alert" className="mx-auto mt-2 max-w-6xl text-sm text-live">
             {error}
           </p>
+        )}
+              {current && elapsed != null && (
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-surface-3" role="progressbar" aria-label="Item progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+            <div className={`h-full transition-[width] duration-1000 ease-linear ${remaining != null && remaining < 0 ? "bg-live" : "bg-accent"}`} style={{ width: `${progress * 100}%` }} />
+          </div>
         )}
       </section>
 
@@ -210,7 +225,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
           const isNext = item.id === nextId;
           if (item.kind === "header") {
             return (
-              <li key={item.id} className="mt-6 mb-2 border-b border-neutral-300 pb-1 text-sm font-semibold tracking-wide text-neutral-700 uppercase">
+              <li key={item.id} className="mt-6 mb-2 border-b border-line-strong pb-1 text-sm font-semibold tracking-wide text-fg uppercase">
                 {item.title || "Segment"}
               </li>
             );
@@ -225,29 +240,29 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
               aria-current={isCurrent ? "step" : undefined}
               className={`mb-1 grid grid-cols-[6rem_6rem_4rem_1fr_auto] items-start gap-4 rounded-lg border px-4 py-3 ${
                 isCurrent
-                  ? "border-red-500 bg-red-50 ring-2 ring-red-500"
+                  ? "border-live bg-live/10 ring-2 ring-live"
                   : isNext
-                    ? "border-amber-300 bg-amber-50"
-                    : "border-neutral-200 bg-white"
+                    ? "border-warn/50 bg-warn/10"
+                    : "border-line bg-surface"
               }`}
             >
-              <span className="font-mono text-sm tabular-nums text-neutral-500" title="Planned start">
+              <span className="font-mono text-sm tabular-nums text-muted" title="Planned start">
                 {formatClock(t.plannedStart, timeZone) || `+${formatDuration(t.offsetSeconds)}`}
               </span>
-              <span className="font-mono text-sm tabular-nums text-neutral-900" title="Projected start">
+              <span className="font-mono text-sm tabular-nums text-fg" title="Projected start">
                 {formatClock(t.projectedStart, timeZone)}
               </span>
               <span className="font-mono text-sm tabular-nums">{formatDuration(item.duration_seconds)}</span>
               <div className="min-w-0">
                 <p className="font-medium">{item.title || "Untitled"}</p>
-                {item.notes && <p className="mt-0.5 text-sm whitespace-pre-line text-neutral-600">{item.notes}</p>}
+                {item.notes && <p className="mt-0.5 text-sm whitespace-pre-line text-muted">{item.notes}</p>}
                 {visibleColumns.length > 0 && (
-                  <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-600">
+                  <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
                     {visibleColumns.map((c) => {
                       const text = cellText((item.cells as Record<string, unknown> | null)?.[c.id]);
                       return text ? (
                         <div key={c.id} className="flex gap-1">
-                          <dt className="font-medium text-neutral-500">{c.name}:</dt>
+                          <dt className="font-medium text-muted">{c.name}:</dt>
                           <dd>{text}</dd>
                         </div>
                       ) : null;
@@ -256,7 +271,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
                 )}
               </div>
               {mayCue && !isCurrent ? (
-                <button type="button" onClick={() => cue(item.id)} className="rounded-md border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-100">
+                <button type="button" onClick={() => cue(item.id)} className="rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-surface-3">
                   Cue
                 </button>
               ) : (
@@ -265,14 +280,14 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
             </li>
           );
         })}
-        {items.length === 0 && <li className="text-sm text-neutral-500">This rundown has no items yet.</li>}
+        {items.length === 0 && <li className="text-sm text-muted">This rundown has no items yet.</li>}
       </ol>
 
       {!following && currentId && (
         <button
           type="button"
           onClick={() => setFollowing(true)}
-          className="fixed right-6 bottom-6 rounded-full bg-red-600 px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-red-700"
+          className="fixed right-6 bottom-6 rounded-full bg-live px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-live/85"
         >
           Follow
         </button>
@@ -281,11 +296,11 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
   );
 }
 
-function Stat({ label, value, className = "" }: { label: string; value: string; className?: string }) {
+function Stat({ label, value, className = "", big }: { label: string; value: string; className?: string; big?: boolean }) {
   return (
     <div>
-      <dt className="font-sans text-xs text-neutral-500">{label}</dt>
-      <dd className={`text-xl font-semibold ${className}`}>{value}</dd>
+      <dt className="font-sans text-xs text-muted">{label}</dt>
+      <dd className={`${big ? "text-4xl leading-none" : "mt-1.5 text-xl"} font-semibold ${className}`}>{value}</dd>
     </div>
   );
 }
@@ -295,7 +310,7 @@ function CallerButton({ primary, className = "", ...props }: ComponentProps<"but
     <button
       type="button"
       className={`rounded-md px-4 py-2 text-sm font-medium disabled:opacity-40 ${
-        primary ? "bg-red-600 text-white hover:bg-red-700" : "border border-neutral-300 bg-white hover:bg-neutral-50"
+        primary ? "bg-live text-white hover:bg-live/85" : "border border-line-strong bg-surface hover:bg-surface-3"
       } ${className}`}
       {...props}
     />

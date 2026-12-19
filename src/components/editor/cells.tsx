@@ -13,7 +13,7 @@ export function focusCell(row: number, col: string) {
 }
 
 const cellClass =
-  "w-full min-w-0 bg-transparent px-2 py-1.5 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 rounded-sm disabled:cursor-default";
+  "w-full min-w-0 bg-transparent px-2 py-1.5 outline-none focus:bg-surface-3 focus:ring-2 focus:ring-accent rounded-sm disabled:cursor-default";
 
 type TextCellProps = {
   value: string;
@@ -74,7 +74,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={onKeyDown}
-      className={`${cellClass} ${invalid ? "bg-red-50 ring-2 ring-red-400" : ""} ${className}`}
+      className={`${cellClass} ${invalid ? "bg-live/10 ring-2 ring-live" : ""} ${className}`}
     />
   );
 }

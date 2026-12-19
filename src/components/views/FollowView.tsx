@@ -42,9 +42,9 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
   return (
     <div className="flex-1">
       <StatusBanner reconnecting={reconnecting} gone={gone} />
-      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur">
+      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-surface/95 px-4 py-3 backdrop-blur">
         <div className="mr-auto min-w-0">
-          <p className="truncate text-xs text-neutral-500">{data.projectName}</p>
+          <p className="truncate text-xs text-muted">{data.projectName}</p>
           <h1 className="truncate text-lg font-semibold">{data.rundown.name}</h1>
         </div>
         <Stat label="Time">
@@ -52,7 +52,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
         </Stat>
         {show.isLive ? (
           <Stat label="Remaining">
-            <span className="rounded bg-neutral-900 px-2 py-0.5">
+            <span className="rounded bg-surface-3 px-2 py-0.5">
               <Countdown remaining={show.remaining} />
             </span>
           </Stat>
@@ -61,7 +61,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
         ) : null}
         {show.overUnder != null && (
           <Stat label={show.isLive ? "Over/under" : "Planned"}>
-            <span className={show.overUnder > 0 ? "text-red-600" : show.overUnder < 0 ? "text-green-700" : ""}>
+            <span className={show.overUnder > 0 ? "text-live" : show.overUnder < 0 ? "text-ok" : ""}>
               {overUnderLabel(show.overUnder, formatDuration)}
             </span>
           </Stat>
@@ -70,8 +70,8 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
 
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-sm">
-          <thead className="text-left text-xs text-neutral-500">
-            <tr className="border-b border-neutral-200">
+          <thead className="text-left text-xs text-muted">
+            <tr className="border-b border-line">
               <th className="px-4 py-2 font-medium">Start</th>
               <th className="px-2 py-2 font-medium">Title</th>
               <th className="px-2 py-2 text-right font-medium">Dur</th>
@@ -88,8 +88,8 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
               const isPast = show.isLive && idx < show.currentIndex;
               if (item.kind === "header") {
                 return (
-                  <tr key={item.id} ref={isCurrent ? currentRow : undefined} className="border-b border-neutral-200 bg-neutral-100">
-                    <td colSpan={3 + data.columns.length} className="px-4 py-1.5 text-xs font-semibold tracking-wide text-neutral-600 uppercase">
+                  <tr key={item.id} ref={isCurrent ? currentRow : undefined} className="border-b border-line bg-surface-2">
+                    <td colSpan={3 + data.columns.length} className="px-4 py-1.5 text-xs font-semibold tracking-wide text-muted uppercase">
                       {item.title}
                     </td>
                   </tr>
@@ -101,20 +101,20 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                   key={item.id}
                   ref={isCurrent ? currentRow : undefined}
                   aria-current={isCurrent ? "step" : undefined}
-                  className={`border-b border-neutral-100 align-top ${isCurrent ? "bg-amber-100 shadow-[inset_4px_0_0] shadow-amber-500" : isNext ? "bg-amber-50" : ""} ${isPast ? "text-neutral-400" : ""}`}
+                  className={`border-b border-line align-top ${isCurrent ? "bg-warn/15 shadow-[inset_4px_0_0] shadow-amber-500" : isNext ? "bg-warn/10" : ""} ${isPast ? "text-faint" : ""}`}
                 >
                   <td className="px-4 py-2 font-mono whitespace-nowrap tabular-nums">
                     {time(timing.plannedStart) || formatDuration(timing.offsetSeconds)}
                     {projected != null && projected !== timing.plannedStart && (
-                      <div className="text-xs text-neutral-500">≈ {time(projected)}</div>
+                      <div className="text-xs text-muted">≈ {time(projected)}</div>
                     )}
                   </td>
                   <td className="px-2 py-2">
                     <div className="font-medium">{item.title}</div>
-                    {item.notes && <div className="mt-0.5 text-xs whitespace-pre-line text-neutral-500">{item.notes}</div>}
+                    {item.notes && <div className="mt-0.5 text-xs whitespace-pre-line text-muted">{item.notes}</div>}
                   </td>
                   <td className="px-2 py-2 text-right font-mono tabular-nums">
-                    {isCurrent ? <span className="rounded bg-neutral-900 px-1.5 py-0.5"><Countdown remaining={show.remaining} /></span> : formatDuration(item.duration_seconds)}
+                    {isCurrent ? <span className="rounded bg-surface-3 px-1.5 py-0.5"><Countdown remaining={show.remaining} /></span> : formatDuration(item.duration_seconds)}
                   </td>
                   {data.columns.map((c) => (
                     <td key={c.id} className="px-2 py-2 whitespace-pre-line">{cellText(cellOf(item.cells, c.id))}</td>
@@ -124,14 +124,14 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
             })}
           </tbody>
         </table>
-        {data.items.length === 0 && <p className="px-4 py-8 text-sm text-neutral-500">This rundown has no items yet.</p>}
+        {data.items.length === 0 && <p className="px-4 py-8 text-sm text-muted">This rundown has no items yet.</p>}
       </div>
 
       {!following && show.isLive && (
         <button
           type="button"
           onClick={() => setFollowing(true)}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white shadow-lg"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-fg px-5 py-2.5 text-sm font-medium text-bg shadow-lg"
         >
           Follow
         </button>
@@ -143,7 +143,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="text-right">
-      <p className="text-xs text-neutral-500">{label}</p>
+      <p className="text-xs text-muted">{label}</p>
       <p className="font-mono text-base font-semibold tabular-nums">{children}</p>
     </div>
   );

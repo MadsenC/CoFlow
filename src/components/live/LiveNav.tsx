@@ -8,13 +8,13 @@ export function LiveNav({ rundownId, current }: { rundownId: string; current?: "
     { key: "share", href: `/r/${rundownId}/share`, label: "Share" },
   ] as const;
   return (
-    <nav className="flex gap-1 rounded-lg bg-neutral-100 p-1 text-sm">
+    <nav className="flex gap-1 rounded-lg border border-line bg-surface-2 p-0.5 text-sm">
       {links.map((l) => (
         <Link
           key={l.key}
           href={l.href}
           aria-current={current === l.key ? "page" : undefined}
-          className={`rounded-md px-3 py-1 ${current === l.key ? "bg-white font-medium shadow-sm" : "text-neutral-600 hover:text-neutral-900"}`}
+          className={`rounded-md px-3 py-1 ${current === l.key ? "bg-surface-3 font-medium text-fg shadow-sm" : "text-muted hover:text-fg"}`}
         >
           {l.label}
         </Link>
