@@ -4,25 +4,6 @@ import type { Json } from "@/lib/database.types";
 /** Seconds left at or below which a timer turns amber. */
 export const WARN_SECONDS = 60;
 
-export type ClockSample = {
-  /** Device time when the request was sent, ms. */
-  sent: number;
-  /** Device time when the response arrived, ms. */
-  received: number;
-  /** Server time stamped while handling the request, ms. */
-  serverNow: number;
-};
-
-/**
- * Offset to add to the device clock to get server time, in ms.
- * Uses the sample with the shortest round trip, assuming the server stamped it halfway through.
- */
-export function estimateClockOffset(samples: ClockSample[]): number {
-  if (samples.length === 0) return 0;
-  const best = samples.reduce((a, b) => (b.received - b.sent < a.received - a.sent ? b : a));
-  return Math.round(best.serverNow - (best.sent + best.received) / 2);
-}
-
 type OrderedItem = { id: string; kind: "item" | "header"; title: string };
 
 /** Index of the current item, the next playable item after it, and the segment header it sits under. */

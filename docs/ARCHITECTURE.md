@@ -79,7 +79,7 @@ Live code lives in `src/lib/realtime/` (hooks and pure helpers) and `src/compone
 | `src/lib/auth.ts` | `requireUser()`, `getRole()`, `canEdit()` |
 | `src/lib/timing.ts`, `ordering.ts` | Shared pure logic |
 | `src/components/ui.tsx` | Minimal shared UI primitives |
-| `src/components/views/` | Show views (follow, timer, display, print) shared by `/r/[id]/(follow\|timer\|display\|print)` and `/g/[token]`. `useLiveView` keeps them current and corrects the device clock; `data.ts` loads members' and guests' data into one `ViewData` shape. |
+| `src/components/views/` | Show views (follow, timer, display, print) shared by `/r/[id]/(follow\|timer\|display\|print)` and `/g/[token]`. `useLiveView` refetches on `useRundownPings` and ticks `useServerClock` time; `data.ts` loads members' and guests' data into one `ViewData` shape. |
 | `src/lib/show-views.ts` | Pure helpers for the views: clock offset, now/next, timer colours, time-zone formatting |
 
 Next.js 16 note: this version has breaking changes from older Next.js (proxy instead of middleware, async `params`/`cookies`, Cache Components on). Read `node_modules/next/dist/docs/` before using an unfamiliar API.

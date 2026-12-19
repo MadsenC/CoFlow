@@ -1,24 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatDuration } from "./timing";
-import { cellOf, cellText, estimateClockOffset, formatClockTime, nowNext, overUnderLabel, timerPhase } from "./show-views";
-
-describe("estimateClockOffset", () => {
-  it("returns 0 with no samples", () => {
-    expect(estimateClockOffset([])).toBe(0);
-  });
-
-  it("uses the midpoint of the fastest round trip", () => {
-    const samples = [
-      { sent: 1000, received: 1600, serverNow: 6000 }, // slow, midpoint 1300
-      { sent: 2000, received: 2100, serverNow: 7050 }, // fast, midpoint 2050
-    ];
-    expect(estimateClockOffset(samples)).toBe(5000);
-  });
-
-  it("handles a device clock ahead of the server", () => {
-    expect(estimateClockOffset([{ sent: 10_000, received: 10_200, serverNow: 7_100 }])).toBe(-3000);
-  });
-});
+import { cellOf, cellText, formatClockTime, nowNext, overUnderLabel, timerPhase } from "./show-views";
 
 describe("nowNext", () => {
   const items = [
