@@ -42,6 +42,7 @@ export function AppBar({ crumbs = [], right }: { crumbs?: { href: string; label:
 
 export function Page({
   title,
+  leading,
   eyebrow,
   subtitle,
   back,
@@ -51,6 +52,8 @@ export function Page({
   children,
 }: {
   title: string;
+  /** Shown left of the title, e.g. an event logo. */
+  leading?: ReactNode;
   /** Small uppercase label above the title, e.g. "Workspace". */
   eyebrow?: ReactNode;
   subtitle?: ReactNode;
@@ -66,10 +69,13 @@ export function Page({
       <div className="flex-1 bg-surface">
         <main className="mx-auto w-full max-w-6xl animate-fade-in px-6 py-10">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-4">
+              {leading}
+              <div className="min-w-0">
               {eyebrow && <div className="mb-1.5 text-[11px] font-semibold tracking-widest text-faint uppercase">{eyebrow}</div>}
               <h1 className="truncate text-3xl font-semibold tracking-tight">{title}</h1>
               {subtitle && <div className="mt-1.5 text-sm text-muted">{subtitle}</div>}
+              </div>
             </div>
             {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
           </div>

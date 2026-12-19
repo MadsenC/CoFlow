@@ -7,6 +7,7 @@ import { canEdit, getRole, requireUser } from "@/lib/auth";
 import { formatEventDate } from "@/lib/format";
 import { EventActions, type EventSummary } from "@/components/events/EventActions";
 import { createProject } from "./actions";
+import { EVENT_FILES_BUCKET } from "@/lib/database.types";
 
 /** Today's date ("2027-01-21") in a time zone, to split events into upcoming and past. */
 function todayIn(timeZone: string, now: Date) {
@@ -24,7 +25,7 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   const { supabase, email } = await requireUser();
   let projectsQuery = supabase
     .from("projects")
-    .select("id, name, event_date, venue, notes, time_zone")
+    .select("id, name, event_date, venue, notes, time_zone, logo_path")
     .eq("workspace_id", workspaceId)
     .order("event_date", { ascending: true, nullsFirst: false });
   if (query) projectsQuery = projectsQuery.ilike("name", `%${query.replace(/[%_]/g, "\\$&")}%`);
@@ -36,11 +37,14 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   ]);
   if (!workspace) notFound();
   const list = projects ?? [];
+  const logoPaths = list.flatMap((p) => (p.logo_path ? [p.logo_path] : []));
+  const { data: signed } = logoPaths.length ? await supabase.storage.from(EVENT_FILES_BUCKET).createSignedUrls(logoPaths, 60 * 60) : { data: [] };
+  const logoOf = (p: { logo_path: string | null }) => (p.logo_path ? (signed?.find((s) => s.path === p.logo_path)?.signedUrl ?? null) : null);
   const editable = canEdit(role);
   const countOf = (id: string) => (rundowns ?? []).filter((r) => r.project_id === id).length;
 
   const now = new Date();
-  const isPast = (p: EventSummary) => !!p.event_date && p.event_date < todayIn(p.time_zone, now);
+  const isPast = (p: EventRow) => !!p.event_date && p.event_date < todayIn(p.time_zone, now);
   const upcoming = list.filter((p) => !isPast(p));
   const past = list.filter(isPast).reverse();
   const total = list.length;
@@ -102,12 +106,12 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
         <>
           {upcoming.length > 0 && (
             <Section title="Upcoming" count={upcoming.length}>
-              <EventRows events={upcoming} countOf={countOf} editable={editable} />
+              <EventRows events={upcoming} countOf={countOf} logoOf={logoOf} editable={editable} />
             </Section>
           )}
           {past.length > 0 && (
             <Section title="Past" count={past.length} defaultOpen={upcoming.length === 0 || !!query}>
-              <EventRows events={past} countOf={countOf} editable={editable} />
+              <EventRows events={past} countOf={countOf} logoOf={logoOf} editable={editable} />
             </Section>
           )}
         </>
@@ -116,17 +120,26 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   );
 }
 
-function EventRows({ events, countOf, editable }: { events: EventSummary[]; countOf: (id: string) => number; editable: boolean }) {
+type EventRow = EventSummary & { logo_path: string | null };
+
+function EventRows({ events, countOf, logoOf, editable }: { events: EventRow[]; countOf: (id: string) => number; logoOf: (p: EventRow) => string | null; editable: boolean }) {
   return (
     <ul className="divide-y divide-line">
       {events.map((p) => {
         const count = countOf(p.id);
+        const logo = logoOf(p);
         return (
           <li key={p.id} className="group flex animate-row-in items-center gap-2 pr-3 transition-colors hover:bg-surface">
             <Link href={`/p/${p.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 pl-5">
               <DateTile date={p.event_date} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{p.name}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  {logo && (
+                    // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+                    <img src={logo} alt="" className="size-5 shrink-0 rounded object-contain" />
+                  )}
+                  <span className="truncate font-medium">{p.name}</span>
+                </span>
                 <span className="block truncate text-sm text-muted">{[formatEventDate(p.event_date) ?? "No date", p.venue].filter(Boolean).join(" · ")}</span>
               </span>
               <Chip label={count === 1 ? "rundown" : "rundowns"} className="max-sm:hidden">

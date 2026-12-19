@@ -53,6 +53,8 @@ export type Project = {
   venue: string | null;
   notes: string | null;
   time_zone: string;
+  /** Path of the event logo in the event-files bucket. */
+  logo_path: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -64,6 +66,8 @@ export type Rundown = {
   scheduled_start: string | null;
   target_end: string | null;
   status: RundownStatus;
+  /** Listed as a starting point when creating a rundown anywhere in the workspace. */
+  is_template: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -126,6 +130,41 @@ export type GuestLink = {
   created_at: string;
 };
 
+export type EventCrew = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  role: string;
+  email: string;
+  phone: string;
+  notes: string;
+  created_at: string;
+};
+export type EventFolder = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  created_by: string | null;
+  created_at: string;
+};
+export type EventFile = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  folder_id: string | null;
+  name: string;
+  /** `<workspace_id>/<project_id>/<file>` in the event-files bucket. */
+  storage_path: string;
+  size_bytes: number;
+  mime_type: string;
+  uploaded_by: string | null;
+  created_at: string;
+};
+/** Private storage bucket for event files and logos. */
+export const EVENT_FILES_BUCKET = "event-files";
+
 /** Shape returned by the guest_rundown(token) RPC. */
 export type GuestRundown = {
   view: GuestView;
@@ -163,6 +202,10 @@ export type Database = {
       rundown_items: Table<RundownItem, "rundown_id" | "position">;
       rundown_live_state: Table<RundownLiveState, "rundown_id">;
       guest_links: Table<GuestLink, "rundown_id">;
+      // 20261219070000_event_resources.sql; workspace_id is filled from the project by a trigger.
+      event_crew: Table<EventCrew, "project_id" | "name">;
+      event_folders: Table<EventFolder, "project_id" | "name">;
+      event_files: Table<EventFile, "project_id" | "name" | "storage_path">;
     };
     Views: Record<never, never>;
     Functions: {
