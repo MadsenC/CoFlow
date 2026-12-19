@@ -5,7 +5,8 @@ import { byPosition, positionBetween } from "@/lib/ordering";
 
 export type EditorRundown = Pick<Rundown, "id" | "name" | "scheduled_start" | "target_end" | "status">;
 export type EditorColumn = Pick<RundownColumn, "id" | "name" | "type" | "options" | "width" | "position" | "hidden">;
-export type EditorItem = Pick<RundownItem, "id" | "position" | "kind" | "title" | "duration_seconds" | "notes" | "cells">;
+export type EditorItem = Pick<RundownItem, "id" | "position" | "kind" | "title" | "duration_seconds" | "notes" | "cells"> &
+  Partial<Pick<RundownItem, "color" | "hard_start">>;
 
 export type EditorState = {
   rundown: EditorRundown;
@@ -15,7 +16,7 @@ export type EditorState = {
   items: EditorItem[];
 };
 
-export type ItemPatch = Partial<Pick<EditorItem, "position" | "kind" | "title" | "duration_seconds" | "notes">>;
+export type ItemPatch = Partial<Pick<EditorItem, "position" | "kind" | "title" | "duration_seconds" | "notes" | "color" | "hard_start">>;
 export type ColumnPatch = Partial<Pick<EditorColumn, "name" | "type" | "options" | "width" | "position" | "hidden">>;
 export type RundownPatch = Partial<Pick<EditorRundown, "name" | "scheduled_start" | "target_end">>;
 

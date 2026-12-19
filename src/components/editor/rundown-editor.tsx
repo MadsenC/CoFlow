@@ -11,11 +11,13 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Rea
 import * as actions from "@/app/r/[rundownId]/actions";
 import type { ActionResult } from "@/app/r/[rundownId]/actions";
 import { LiveNav } from "@/components/live/LiveNav";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button, buttonStyles } from "@/components/ui";
-import type { ColumnType, Json } from "@/lib/database.types";
+import type { ColumnType, Json, RowColor } from "@/lib/database.types";
 import { positionBetween } from "@/lib/ordering";
 import {
   computeTimings,
+  withClockTime,
   formatClock,
   formatDuration,
   liveOverUnderSeconds,
@@ -175,6 +177,22 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
     pendingFocus.current = { row: afterIndex + 1, col: "title" };
   }
 
+  function duplicateItem(source: EditorItem, index: number) {
+    const item: EditorItem = { ...source, id: crypto.randomUUID(), position: positionAfterIndex(items, index), hard_start: null };
+    commit({ type: "item/upsert", item }, { type: "item/delete", id: item.id }, () =>
+      actions.insertItem(rundown.id, {
+        id: item.id,
+        position: item.position,
+        kind: item.kind,
+        title: item.title,
+        duration_seconds: item.duration_seconds,
+        notes: item.notes,
+        cells: item.cells,
+        color: item.color ?? null,
+      }),
+    );
+  }
+
   function deleteItem(item: EditorItem) {
     commit({ type: "item/delete", id: item.id }, { type: "item/upsert", item }, () => actions.deleteItem(item.id));
     setUndo({
@@ -238,7 +256,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
     );
   }
 
-  const rowProps = { visibleColumns, editable, timeZone, liveItemId: liveNow?.current_item_id ?? null, segments, patchItem, setCell, insertItem, deleteItem };
+  const rowProps = { visibleColumns, editable, timeZone, liveItemId: liveNow?.current_item_id ?? null, segments, patchItem, setCell, insertItem, deleteItem, duplicateItem };
   const numbers = rowNumbers(items);
 
   return (
@@ -268,7 +286,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
                 );
             }}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            className="-ml-1 w-full max-w-xl truncate rounded bg-transparent px-1 font-semibold text-accent outline-none focus:ring-2 focus:ring-accent/40"
+            className="-ml-1 w-full max-w-xl truncate rounded bg-transparent px-1 font-semibold text-fg outline-none focus:ring-2 focus:ring-accent/40"
           />
         </div>
 
@@ -297,7 +315,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
           <details className="relative">
             <summary className={`${buttonStyles.secondary} cursor-pointer list-none`}>Views ▾</summary>
-            <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-2xl shadow-black/50">
+            <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-xl shadow-black/15">
               {VIEW_LINKS.map(([path, label, hint]) => (
                 <Link key={path} href={`/r/${rundown.id}/${path}`} className="block rounded-md px-3 py-2 hover:bg-surface-3">
                   <span className="block text-sm">{label}</span>
@@ -309,6 +327,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
           <button type="button" onClick={() => setShowColumns((s) => !s)} aria-expanded={showColumns} className={buttonStyles.secondary}>
             Columns
           </button>
+          <ThemeToggle />
         </div>
       </header>
 
@@ -503,21 +522,29 @@ type RowProps = {
   setCell: (item: EditorItem, columnId: string, value: Json | null) => void;
   insertItem: (afterIndex: number, kind: "item" | "header") => void;
   deleteItem: (item: EditorItem) => void;
+  duplicateItem: (item: EditorItem, index: number) => void;
 };
 
-function Row({ item, index, number, timing, visibleColumns, editable, timeZone, liveItemId, segments, patchItem, setCell, insertItem, deleteItem }: RowProps) {
+function Row({ item, index, number, timing, visibleColumns, editable, timeZone, liveItemId, segments, patchItem, setCell, insertItem, deleteItem, duplicateItem }: RowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !editable });
   const isHeader = item.kind === "header";
   const isLive = item.id === liveItemId;
   const label = item.title || (isHeader ? "segment" : `row ${index + 1}`);
   const cells = cellsOf(item);
   const showProjected = timing.projectedStart != null && timing.plannedStart != null && Math.abs(timing.projectedStart - timing.plannedStart) >= 1000;
+  const color = item.color ? ROW_COLOR_STYLES[item.color] : null;
+  const isHard = !isHeader && item.hard_start != null;
+  const rowTone = isLive
+    ? "align-top bg-live/10 [&>td]:border-live/30"
+    : isHeader
+      ? `align-middle ${color ? color.header : "bg-surface-3"} [&>td]:border-line-strong`
+      : `align-top ${color ? color.item : "bg-bg hover:bg-surface"} [&>td]:border-line`;
 
   return (
     <tr
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`group [&>td]:border-b ${isHeader ? "align-middle bg-surface-3 [&>td]:border-line-strong" : isLive ? "align-top bg-live/10 [&>td]:border-live/30" : "align-top bg-bg hover:bg-surface/60 [&>td]:border-line"} ${isDragging ? "relative z-10 shadow-2xl shadow-black/60" : ""}`}
+      className={`group [&>td]:border-b ${rowTone} ${isDragging ? "relative z-10 shadow-xl shadow-black/20" : ""}`}
     >
       <td className="px-1 py-1.5 text-center">
         {editable && (
@@ -532,20 +559,45 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
           </button>
         )}
       </td>
-      <td className={`relative px-2 font-semibold tabular-nums ${isHeader ? "py-2.5 text-base text-accent" : "py-1.5 text-sm text-muted"}`}>
+      <td className={`relative px-2 font-semibold tabular-nums ${isHeader ? "py-2.5 text-base" : "py-1.5 text-sm opacity-70"}`}>
         {isLive && <span className="absolute inset-y-0 left-0 w-1 bg-live" aria-hidden />}
         {number}
       </td>
-      <td className={`px-2 font-mono text-xs tabular-nums ${isHeader ? "py-3 text-muted" : "py-2"}`}>
-        {timing.plannedStart == null ? (
-          <span className="text-muted" title="Offset from show start">
+      <td className={`px-2 font-mono text-xs tabular-nums ${isHeader ? "py-3 opacity-80" : "py-2"}`}>
+        {isHard ? (
+          <div className="-mx-2 -my-1.5 flex items-start">
+            <span className="mt-1.5 ml-1 text-[10px] text-accent" title="Fixed start time" aria-hidden>
+              ⊤
+            </span>
+            <TextCell
+              value={formatClock(Date.parse(item.hard_start!), timeZone)}
+              row={index}
+              col="start"
+              label={`Fixed start time of ${label}`}
+              disabled={!editable}
+              className="pl-1 font-semibold"
+              onCommit={(text) => {
+                const ms = withClockTime(Date.parse(item.hard_start!), text, timeZone);
+                if (ms == null) return false;
+                const iso = new Date(ms).toISOString();
+                if (iso !== new Date(item.hard_start!).toISOString()) patchItem(item, { hard_start: iso });
+              }}
+            />
+          </div>
+        ) : timing.plannedStart == null ? (
+          <span className="opacity-60" title="Offset from show start">
             +{formatDuration(timing.offsetSeconds)}
           </span>
         ) : (
           formatClock(timing.plannedStart, timeZone)
         )}
+        {isHard && timing.gapSeconds != null && timing.gapSeconds !== 0 && (
+          <div className={timing.gapSeconds < 0 ? "text-live" : "opacity-60"} title={timing.gapSeconds < 0 ? "The rows before run into this fixed start" : "Open time before this fixed start"}>
+            {timing.gapSeconds < 0 ? `${formatDuration(-timing.gapSeconds)} over` : `${formatDuration(timing.gapSeconds)} gap`}
+          </div>
+        )}
         {isHeader && timing.plannedStart != null && (
-          <div className="text-faint">→ {formatClock(timing.plannedStart + (segments.get(item.id) ?? 0) * 1000, timeZone)}</div>
+          <div className="opacity-60">→ {formatClock(timing.plannedStart + (segments.get(item.id) ?? 0) * 1000, timeZone)}</div>
         )}
         {showProjected && (
           <div className={timing.projectedStart! > timing.plannedStart! ? "text-live" : "text-ok"} title="Projected start">
@@ -567,8 +619,8 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
       </td>
       <td className="font-mono tabular-nums">
         {isHeader ? (
-          <span className="m-1.5 inline-flex flex-col rounded-md bg-bg/60 px-2 py-0.5 text-center" title="Segment total">
-            <span className="text-[9px] font-semibold tracking-widest text-faint uppercase">Total</span>
+          <span className="m-1.5 inline-flex flex-col rounded-md bg-black/10 px-2 py-0.5 text-center dark:bg-black/30" title="Segment total">
+            <span className="text-[9px] font-semibold tracking-widest uppercase opacity-70">Total</span>
             <span className="text-xs font-semibold">{formatDuration(segments.get(item.id) ?? 0)}</span>
           </span>
         ) : (
@@ -596,33 +648,41 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
           <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!editable} onCommit={(notes) => patchItem(item, { notes })} />
         )}
       </td>
-      <td className="px-1 py-1.5 text-right whitespace-nowrap opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+      <td className="px-1 py-1 text-right whitespace-nowrap">
         {editable && (
-          <>
+          <span className="inline-flex items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100">
             <RowButton label={`Insert item below ${label}`} onClick={() => insertItem(index, "item")}>
               +
             </RowButton>
-            <RowButton label={`Insert segment header below ${label}`} onClick={() => insertItem(index, "header")}>
-              §
-            </RowButton>
-            <RowButton label={`Delete ${label}`} onClick={() => deleteItem(item)} danger>
-              ✕
-            </RowButton>
-          </>
+            <RowMenu
+              label={label}
+              isHeader={isHeader}
+              color={item.color ?? null}
+              isHard={isHard}
+              canFix={!isHeader && timing.plannedStart != null}
+              onInsert={(where, kind) => insertItem(where === "above" ? index - 1 : index, kind)}
+              onDuplicate={() => duplicateItem(item, index)}
+              onColor={(c) => patchItem(item, { color: c })}
+              onToggleHard={() => patchItem(item, { hard_start: isHard ? null : new Date(timing.plannedStart!).toISOString() })}
+              onConvert={() => patchItem(item, { kind: isHeader ? "item" : "header", hard_start: null })}
+              onDelete={() => deleteItem(item)}
+            />
+          </span>
         )}
       </td>
     </tr>
   );
 }
 
-function RowButton({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: string }) {
+function RowButton({ label, onClick, danger, expanded, children }: { label: string; onClick: () => void; danger?: boolean; expanded?: boolean; children: string }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
+      aria-expanded={expanded}
       onClick={onClick}
-      className={`rounded px-1.5 text-faint hover:bg-surface-3 ${danger ? "hover:text-live" : "hover:text-fg"}`}
+      className={`rounded px-1.5 py-0.5 opacity-60 hover:bg-surface-3 hover:opacity-100 ${danger ? "hover:text-live" : ""}`}
     >
       {children}
     </button>
@@ -666,5 +726,122 @@ function CustomCell({
         onCommit(trimmed);
       }}
     />
+  );
+}
+
+const ROW_COLOR_STYLES: Record<RowColor, { swatch: string; item: string; header: string }> = {
+  red: { swatch: "bg-red-500", item: "bg-red-500/15", header: "bg-red-600 text-white" },
+  orange: { swatch: "bg-orange-500", item: "bg-orange-500/15", header: "bg-orange-500 text-white" },
+  yellow: { swatch: "bg-yellow-400", item: "bg-yellow-400/20", header: "bg-yellow-400 text-neutral-900" },
+  green: { swatch: "bg-green-500", item: "bg-green-500/15", header: "bg-green-600 text-white" },
+  blue: { swatch: "bg-blue-500", item: "bg-blue-500/15", header: "bg-blue-600 text-white" },
+  purple: { swatch: "bg-purple-500", item: "bg-purple-500/15", header: "bg-purple-600 text-white" },
+  gray: { swatch: "bg-neutral-500", item: "bg-neutral-500/15", header: "bg-neutral-700 text-white" },
+};
+
+function RowMenu({
+  label,
+  isHeader,
+  color,
+  isHard,
+  canFix,
+  onInsert,
+  onDuplicate,
+  onColor,
+  onToggleHard,
+  onConvert,
+  onDelete,
+}: {
+  label: string;
+  isHeader: boolean;
+  color: RowColor | null;
+  isHard: boolean;
+  canFix: boolean;
+  onInsert: (where: "above" | "below", kind: "item" | "header") => void;
+  onDuplicate: () => void;
+  onColor: (color: RowColor | null) => void;
+  onToggleHard: () => void;
+  onConvert: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
+
+  const run = (fn: () => void) => () => {
+    fn();
+    setOpen(false);
+  };
+  const itemClass = "flex w-full items-center rounded px-2.5 py-1.5 text-left text-sm text-fg hover:bg-surface-3";
+
+  return (
+    <div ref={ref} className="relative inline-block">
+      <RowButton label={`More actions for ${label}`} onClick={() => setOpen((o) => !o)} expanded={open}>
+        ⋯
+      </RowButton>
+      {open && (
+        <div role="menu" className="absolute top-full right-0 z-40 mt-1 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 text-left font-normal shadow-xl shadow-black/15">
+          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("above", "item"))}>
+            Insert row above
+          </button>
+          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("below", "item"))}>
+            Insert row below
+          </button>
+          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("below", "header"))}>
+            Insert segment below
+          </button>
+          <button role="menuitem" className={itemClass} onClick={run(onDuplicate)}>
+            Duplicate row
+          </button>
+          <div className="my-1 border-t border-line" />
+          <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-muted uppercase">Highlight</div>
+          <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+            <button
+              role="menuitemradio"
+              aria-checked={color == null}
+              aria-label="No highlight"
+              title="No highlight"
+              onClick={run(() => onColor(null))}
+              className={`size-5 rounded-full border border-line-strong bg-bg ${color == null ? "ring-2 ring-accent ring-offset-1 ring-offset-surface-2" : ""}`}
+            />
+            {(Object.keys(ROW_COLOR_STYLES) as RowColor[]).map((c) => (
+              <button
+                key={c}
+                role="menuitemradio"
+                aria-checked={color === c}
+                aria-label={`Highlight ${c}`}
+                title={c[0]!.toUpperCase() + c.slice(1)}
+                onClick={run(() => onColor(c))}
+                className={`size-5 rounded-full ${ROW_COLOR_STYLES[c].swatch} ${color === c ? "ring-2 ring-accent ring-offset-1 ring-offset-surface-2" : ""}`}
+              />
+            ))}
+          </div>
+          <div className="my-1 border-t border-line" />
+          {!isHeader && (
+            <button role="menuitem" className={`${itemClass} disabled:opacity-40`} disabled={!isHard && !canFix} onClick={run(onToggleHard)} title={!isHard && !canFix ? "Set the rundown's start time first" : undefined}>
+              {isHard ? "Let start time follow" : "Fix start time"}
+            </button>
+          )}
+          <button role="menuitem" className={itemClass} onClick={run(onConvert)}>
+            {isHeader ? "Convert to item" : "Convert to segment"}
+          </button>
+          <div className="my-1 border-t border-line" />
+          <button role="menuitem" className={`${itemClass} text-live hover:bg-live/10`} onClick={run(onDelete)}>
+            Delete row
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

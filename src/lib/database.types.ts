@@ -89,10 +89,14 @@ export type RundownItem = {
   duration_seconds: number;
   notes: string;
   cells: Json;
+  color: RowColor | null;
+  hard_start: string | null;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
 };
+export const ROW_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export type RowColor = (typeof ROW_COLORS)[number];
 export type RundownLiveState = {
   rundown_id: string;
   workspace_id: string;

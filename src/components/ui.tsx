@@ -1,13 +1,14 @@
 // Shared UI primitives in CoFlow's dark theme. Keep the names stable; other workstreams import them.
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
+import { ThemeToggle } from "./ThemeToggle";
 
 export function Logo({ className = "" }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2 font-semibold tracking-tight ${className}`}>
       <svg viewBox="0 0 24 24" className="size-6" aria-hidden>
-        <rect width="24" height="24" rx="6" className="fill-accent" />
-        <path d="M6 8h8M6 12h12M6 16h6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="text-accent-fg" />
+        <rect width="24" height="24" rx="6" className="fill-fg" />
+        <path d="M6 8h8M6 12h12M6 16h6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="text-bg" />
       </svg>
       CoFlow
     </span>
@@ -17,7 +18,7 @@ export function Logo({ className = "" }: { className?: string }) {
 /** Top bar for signed-in pages: logo, optional breadcrumb trail, and a right-hand slot. */
 export function AppBar({ crumbs = [], right }: { crumbs?: { href: string; label: string }[]; right?: ReactNode }) {
   return (
-    <header className="sticky top-0 z-20 border-b border-line bg-bg/90 backdrop-blur">
+    <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur">
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-6 text-sm">
         <Link href="/app" className="shrink-0">
           <Logo />
@@ -30,7 +31,10 @@ export function AppBar({ crumbs = [], right }: { crumbs?: { href: string; label:
             </Link>
           </span>
         ))}
-        <div className="ml-auto flex items-center gap-3">{right}</div>
+        <div className="ml-auto flex items-center gap-3">
+          {right}
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   );
@@ -72,7 +76,7 @@ export function Page({
 
 const base = "inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50";
 export const buttonStyles = {
-  primary: `${base} bg-accent text-accent-fg hover:bg-accent-strong`,
+  primary: `${base} bg-fg text-bg hover:bg-fg/85`,
   secondary: `${base} border border-line-strong bg-surface-2 text-fg hover:bg-surface-3`,
   ghost: `${base} text-muted hover:bg-surface-2 hover:text-fg`,
   danger: `${base} text-live hover:bg-live/10`,
@@ -133,7 +137,7 @@ export function Initials({ name, className = "" }: { name: string; className?: s
     .map((w) => w[0]!.toUpperCase())
     .join("");
   return (
-    <span className={`inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-xs font-semibold text-accent ${className}`}>
+    <span className={`inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-xs font-semibold text-fg ${className}`}>
       {letters || "?"}
     </span>
   );

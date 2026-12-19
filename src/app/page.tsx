@@ -10,7 +10,6 @@ const features = [
 export default function Home() {
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-40 h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(45,212,191,0.18),transparent_65%)]" />
       <header className="relative mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-5">
         <Logo className="text-lg" />
         <Link href="/login" className={buttonStyles.ghost}>

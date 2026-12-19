@@ -131,7 +131,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
         <button
           type="button"
           onClick={() => setFollowing(true)}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-fg shadow-lg"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-fg px-5 py-2.5 text-sm font-medium text-bg shadow-lg"
         >
           Follow
         </button>
