@@ -109,3 +109,86 @@ export function formatDuration(totalSeconds: number): string {
   const sec = String(t % 60).padStart(2, "0");
   return h > 0 ? `${sign}${h}:${String(m).padStart(2, "0")}:${sec}` : `${sign}${m}:${sec}`;
 }
+
+/** Planned end of the show, ms. Null if the rundown has no scheduled start. */
+export function plannedEnd(items: TimedItem[], scheduledStart: number | null): number | null {
+  return scheduledStart == null ? null : scheduledStart + totalDurationSeconds(items) * 1000;
+}
+
+// ---------------------------------------------------------------------------
+// Time zones. Times are stored in UTC and shown in the project's time zone.
+// ---------------------------------------------------------------------------
+
+const partsFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** Wall-clock fields of an instant in a time zone. */
+function zonedParts(ms: number, timeZone: string) {
+  let f = partsFormatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    partsFormatters.set(timeZone, f);
+  }
+  const out: Record<string, number> = {};
+  for (const p of f.formatToParts(new Date(ms))) if (p.type !== "literal") out[p.type] = Number(p.value);
+  return out as Record<"year" | "month" | "day" | "hour" | "minute" | "second", number>;
+}
+
+/** Offset of a time zone from UTC at an instant, ms (e.g. -5h for New York in winter). */
+function zoneOffsetMs(ms: number, timeZone: string): number {
+  const p = zonedParts(ms, timeZone);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+
+/** "YYYY-MM-DDTHH:mm" (a datetime-local value) in a time zone → epoch ms. Null if invalid. */
+export function zonedInputToUtc(local: string, timeZone: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(local.trim());
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
+  const first = guess - zoneOffsetMs(guess, timeZone);
+  const candidate = guess - zoneOffsetMs(first, timeZone);
+  // In a spring-forward gap the candidate doesn't map back to the same offset; use the
+  // pre-transition offset so a missing 2:30 AM becomes 3:30 AM, as calendars do.
+  return zoneOffsetMs(candidate, timeZone) === guess - candidate ? candidate : first;
+}
+
+/** Epoch ms → "YYYY-MM-DDTHH:mm" in a time zone, for a datetime-local input. */
+export function utcToZonedInput(ms: number, timeZone: string): string {
+  const p = zonedParts(ms, timeZone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/** Clock time of an instant in a time zone, e.g. "7:05:30 PM". */
+export function formatClock(ms: number, timeZone: string, withSeconds = true): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+    ...(withSeconds ? { second: "2-digit" } : {}),
+  }).format(new Date(ms));
+}
+
+/** Total duration of each segment: header id → seconds of the items until the next header. */
+export function segmentDurations(items: TimedItem[]): Map<string, number> {
+  const totals = new Map<string, number>();
+  let header: string | null = null;
+  for (const i of items) {
+    if (i.kind === "header") {
+      header = i.id;
+      totals.set(i.id, 0);
+    } else if (header) {
+      totals.set(header, totals.get(header)! + i.duration_seconds);
+    }
+  }
+  return totals;
+}
