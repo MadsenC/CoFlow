@@ -64,6 +64,8 @@ export type Rundown = {
   scheduled_start: string | null;
   target_end: string | null;
   status: RundownStatus;
+  /** Display settings, see RundownSettings. */
+  settings: Json;
   created_at: string;
   updated_at: string;
 };
@@ -95,9 +97,30 @@ export type RundownItem = {
   floated: boolean;
   locked: boolean;
   hidden: boolean;
+  /** On a segment: the length it should fill, for its own over/under. */
+  target_seconds: number | null;
+  /** Leave the start time blank on this row. */
+  hide_time: boolean;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
+};
+/** rundowns.settings. Missing keys mean the default (everything on, numbers from 1). */
+export type RundownSettings = {
+  showPlanned?: boolean;
+  showOverUnder?: boolean;
+  showTimeOfDay?: boolean;
+  rowNumbers?: boolean;
+  startNumber?: number;
+};
+export type RundownArchiveEntry = {
+  id: string;
+  rundown_id: string;
+  kind: "items" | "column";
+  payload: Json;
+  label: string;
+  archived_by: string | null;
+  archived_at: string;
 };
 export const ROW_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
 export type RowColor = (typeof ROW_COLORS)[number];
@@ -161,6 +184,8 @@ export type Database = {
       rundowns: Table<Rundown, "project_id" | "name">;
       rundown_columns: Table<RundownColumn, "rundown_id" | "name" | "position">;
       rundown_items: Table<RundownItem, "rundown_id" | "position">;
+      rundown_archive: Table<RundownArchiveEntry & { workspace_id: string }, "rundown_id" | "kind" | "payload">;
+      item_private_notes: Table<{ item_id: string; user_id: string; workspace_id: string; body: string; updated_at: string }, "item_id">;
       rundown_live_state: Table<RundownLiveState, "rundown_id">;
       guest_links: Table<GuestLink, "rundown_id">;
     };
@@ -181,6 +206,9 @@ export type Database = {
       live_next: { Args: { rid: string }; Returns: RundownLiveState };
       live_back: { Args: { rid: string }; Returns: RundownLiveState };
       live_reset: { Args: { rid: string }; Returns: RundownLiveState };
+      archive_items: { Args: { rid: string; item_ids: string[]; entry_label?: string }; Returns: string };
+      archive_column: { Args: { cid: string }; Returns: string };
+      restore_archive: { Args: { aid: string }; Returns: Json };
       set_item_cell: { Args: { item_id: string; column_id: string; cell_value: Json }; Returns: boolean };
       workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
       is_member: { Args: { ws: string }; Returns: boolean };

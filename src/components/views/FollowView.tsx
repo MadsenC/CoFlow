@@ -106,7 +106,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                   className={`border-b border-line align-top ${isCurrent ? "bg-warn/15 shadow-[inset_4px_0_0] shadow-amber-500" : isNext ? "bg-warn/10" : ""} ${isPast ? "text-faint" : ""}`}
                 >
                   <td className="px-4 py-2 font-mono whitespace-nowrap tabular-nums">
-                    {time(timing.plannedStart) || formatDuration(timing.offsetSeconds)}
+                    {item.hide_time ? null : time(timing.plannedStart) || formatDuration(timing.offsetSeconds)}
                     {projected != null && projected !== timing.plannedStart && (
                       <div className="text-xs text-muted">≈ {time(projected)}</div>
                     )}

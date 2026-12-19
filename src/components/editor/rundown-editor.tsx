@@ -12,7 +12,7 @@ import type { ActionResult } from "@/app/r/[rundownId]/actions";
 import { LiveNav } from "@/components/live/LiveNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonStyles } from "@/components/ui";
-import type { ColumnType, Json } from "@/lib/database.types";
+import type { ColumnType, Json, RundownArchiveEntry, RundownSettings } from "@/lib/database.types";
 import { positionBetween } from "@/lib/ordering";
 import {
   computeTimings,
@@ -23,6 +23,7 @@ import {
   plannedOverUnderSeconds,
   segmentDurations,
   totalDurationSeconds,
+  withGroupFlags,
   utcToZonedInput,
   zonedInputToUtc,
   type ItemTiming,
@@ -57,10 +58,12 @@ type Props = {
   siblings: { id: string; name: string }[];
   timeZone: string;
   editable: boolean;
+  /** This person's private notes by row id. */
+  privateNotes: Record<string, string>;
 };
 
 type Undo = { label: string; run: () => void };
-type PersonalView = { hiddenColumns: string[]; hideHiddenRows: boolean };
+type PersonalView = { hiddenColumns: string[]; hideHiddenRows: boolean; hidePrivate?: boolean };
 
 const VIEW_LINKS = [
   ["follow", "Follow", "Read-only rundown that tracks the live cue"],
@@ -124,15 +127,22 @@ function overUnderClass(seconds: number) {
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function RundownEditor({ initial, live, projectHref, projectName, siblings, timeZone, editable }: Props) {
+export function RundownEditor({ initial, live, projectHref, projectName, siblings, timeZone, editable, privateNotes }: Props) {
   const [state, dispatch] = useReducer(editorReducer, initial, (s) => editorReducer(s, { type: "reset", state: s }));
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [showColumns, setShowColumns] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Selection: one or more rows. The last one picked is the "primary" row for single-row actions.
+  const [selection, setSelection] = useState<string[]>([]);
+  const selectedId = selection.at(-1) ?? null;
+  const setSelectedId = useCallback((id: string | null) => setSelection(id ? [id] : []), []);
+  const anchorId = useRef<string | null>(null);
+  const [notes, setNotes] = useState(privateNotes);
   const [clip, setClip] = useState<EditorItem | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = useState("");
+  // Bumped whenever the archive changes, so the Archived list reloads when opened.
+  const [archiveVersion, setArchiveVersion] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   // Cell to focus once a newly inserted row has rendered.
   const pendingFocus = useRef<{ row: number; col: string } | null>(null);
@@ -149,13 +159,17 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   const target = rundown.target_end ? Date.parse(rundown.target_end) : null;
   const liveNow = live && now > 0 ? live : null;
 
-  const timings = useMemo(() => computeTimings(items, start, liveNow, now), [items, start, liveNow, now]);
-  const segments = useMemo(() => segmentDurations(items), [items]);
-  const numbers = useMemo(() => rowNumbers(items), [items]);
-  const total = totalDurationSeconds(items);
-  const end = plannedEnd(items, start);
-  const overUnder = plannedOverUnderSeconds(items, start, target);
-  const liveOverUnder = liveNow ? liveOverUnderSeconds(items, liveNow, now) : null;
+  const settings = (rundown.settings && typeof rundown.settings === "object" && !Array.isArray(rundown.settings) ? rundown.settings : {}) as RundownSettings;
+  // Rows inherit float/hide from their segment for timing.
+  const timed = useMemo(() => withGroupFlags(items), [items]);
+  const timings = useMemo(() => computeTimings(timed, start, liveNow, now), [timed, start, liveNow, now]);
+  const segments = useMemo(() => segmentDurations(timed), [timed]);
+  const numbers = useMemo(() => rowNumbers(items, settings.startNumber ?? 1), [items, settings.startNumber]);
+  const total = totalDurationSeconds(timed);
+  const end = plannedEnd(timed, start);
+  const overUnder = plannedOverUnderSeconds(timed, start, target);
+  const liveOverUnder = liveNow ? liveOverUnderSeconds(timed, liveNow, now) : null;
+  const selectionSet = useMemo(() => new Set(selection), [selection]);
 
   // Rows to draw: skip rows under a collapsed segment, and hidden rows if the person chose to.
   // While searching, show matching rows (and the segments they sit in) even inside collapsed segments.
@@ -221,6 +235,25 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
 
   const selectedIndex = selectedId ? items.findIndex((i) => i.id === selectedId) : -1;
   const selected = selectedIndex >= 0 ? items[selectedIndex]! : null;
+  /** Selected rows in rundown order. */
+  const selectedItems = useMemo(() => items.filter((i) => selectionSet.has(i.id)), [items, selectionSet]);
+
+  function selectRow(id: string, mods?: { shift: boolean; toggle: boolean }) {
+    if (mods?.shift && anchorId.current) {
+      const order = shown.map((i) => items[i]!.id);
+      const a = order.indexOf(anchorId.current);
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        const range = order.slice(lo, hi + 1).filter((x) => x !== id);
+        setSelection([...range, id]);
+        return;
+      }
+    }
+    anchorId.current = id;
+    if (mods?.toggle) setSelection((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
+    else setSelectedId(id);
+  }
 
   useEffect(() => {
     const target = pendingFocus.current;
@@ -316,14 +349,113 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     void navigator.clipboard?.writeText([item.title, formatDuration(item.duration_seconds), item.notes].filter(Boolean).join("\t")).catch(() => {});
   }
 
-  function deleteItem(item: EditorItem, verb = "Deleted") {
+  /** Rows to archive for these: a segment takes the rows inside it along. Locked rows stay. */
+  function withChildren(list: EditorItem[]): EditorItem[] {
+    const ids = new Set<string>();
+    for (const it of list) {
+      ids.add(it.id);
+      if (it.kind === "header" && !it.title_row) for (const c of groups.children.get(it.id) ?? []) ids.add(c);
+    }
+    return items.filter((i) => ids.has(i.id) && !i.locked);
+  }
+
+  /** Move rows to the archive. They can be restored from Archived or with Undo. */
+  async function archiveRows(list: EditorItem[], verb = "Archived") {
+    const rows = withChildren(list);
+    if (rows.length === 0) return;
+    const first = rows[0]!;
+    const label = rows.length === 1 ? plainText(first.title) || (first.kind === "header" ? "Segment" : "Row") : `${plainText(first.title) || "Rows"} + ${rows.length - 1} more`;
+    rows.forEach((r) => dispatch({ type: "item/delete", id: r.id }));
+    setSelection((sel) => sel.filter((id) => !rows.some((r) => r.id === id)));
+    setError(null);
+    const res = await actions.archiveItems(rundown.id, rows.map((r) => r.id), label).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Couldn't save.", entryId: undefined }));
+    if (res.error || !res.entryId) {
+      rows.forEach((item) => dispatch({ type: "item/upsert", item }));
+      setError(res.error ?? "Couldn't archive.");
+      return;
+    }
+    const entryId = res.entryId;
+    setArchiveVersion((v) => v + 1);
+    setUndo({ label: `${verb} “${label}”.`, run: () => void restoreEntry(entryId) });
+  }
+
+  function deleteItem(item: EditorItem, verb = "Archived") {
     if (item.locked) return;
-    commit({ type: "item/delete", id: item.id }, { type: "item/upsert", item }, () => actions.deleteItem(item.id));
-    if (selectedId === item.id) setSelectedId(null);
+    void archiveRows([item], verb);
+  }
+
+  /** Put an archived entry back into the rundown. */
+  async function restoreEntry(entryId: string) {
+    setError(null);
+    const res = await actions.restoreArchive(entryId).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Couldn't restore.", payload: undefined }));
+    if (res.error) return setError(res.error);
+    const payload = res.payload;
+    if (Array.isArray(payload)) {
+      for (const row of payload as unknown as EditorItem[]) {
+        dispatch({ type: "item/upsert", item: row });
+        markFresh(row.id);
+      }
+    } else if (payload && typeof payload === "object") {
+      dispatch({ type: "column/upsert", column: payload as unknown as EditorColumn });
+    }
+    setArchiveVersion((v) => v + 1);
+  }
+
+  /** Remove a segment band but keep its rows; they join the segment above. */
+  function ungroup(header: EditorItem) {
+    commit({ type: "item/delete", id: header.id }, { type: "item/upsert", item: header }, () => actions.deleteItem(header.id));
     setUndo({
-      label: `${verb} “${item.title || (item.kind === "header" ? "segment" : "row")}”.`,
-      run: () => commit({ type: "item/upsert", item }, { type: "item/delete", id: item.id }, () => actions.insertItem(rundown.id, item)),
+      label: `Ungrouped “${plainText(header.title) || "segment"}”.`,
+      run: () => commit({ type: "item/upsert", item: header }, { type: "item/delete", id: header.id }, () => actions.insertItem(rundown.id, header)),
     });
+  }
+
+  /**
+   * Make the selected rows their own segment, where the first of them sits. Rows of the old
+   * segment that came after the selection stay in the old segment, above the new band.
+   */
+  function createGroup(list: EditorItem[]) {
+    const rows = list.filter((r) => r.kind === "item" && !r.locked);
+    if (rows.length === 0) return;
+    const ids = new Set(rows.map((r) => r.id));
+    const firstIndex = items.findIndex((i) => ids.has(i.id));
+    let blockEnd = firstIndex;
+    while (blockEnd < items.length && items[blockEnd]!.kind !== "header") blockEnd++;
+    const stay = items.slice(firstIndex, blockEnd).filter((i) => !ids.has(i.id));
+    const lower = items[firstIndex - 1]?.position ?? null;
+    const upper = items[blockEnd]?.position ?? null;
+    // Fresh positions, in order, between the row above the selection and the next band.
+    let cursor = lower;
+    const next = () => (cursor = positionBetween(cursor, upper));
+    for (const row of stay) patchItem(row, { position: next() });
+    const header: EditorItem = { id: crypto.randomUUID(), position: next(), kind: "header", title: "New segment", duration_seconds: 0, notes: "", cells: {}, locked: false };
+    commit({ type: "item/upsert", item: header }, { type: "item/delete", id: header.id }, () =>
+      actions.insertItem(rundown.id, { id: header.id, position: header.position, kind: "header", title: header.title }),
+    );
+    markFresh(header.id);
+    for (const row of items.filter((i) => ids.has(i.id))) patchItem(row, { position: next() });
+    setSelectedId(header.id);
+    // Let the new band render, then put the cursor in its name.
+    setTimeout(() => document.querySelector<HTMLElement>(`[data-row="${header.id}"] [data-cell]`)?.focus(), 50);
+  }
+
+  function savePrivateNote(item: EditorItem, body: string) {
+    const before = notes[item.id] ?? "";
+    if (body === before) return;
+    setNotes((n) => ({ ...n, [item.id]: body }));
+    void actions.setPrivateNote(item.id, body).then((res) => {
+      if (res.error) {
+        setNotes((n) => ({ ...n, [item.id]: before }));
+        setError(res.error);
+      }
+    });
+  }
+
+  function patchSettings(patch: Partial<RundownSettings>) {
+    const next = { ...settings, ...patch } as Json;
+    commit({ type: "rundown/patch", patch: { settings: next } }, { type: "rundown/patch", patch: { settings: rundown.settings ?? {} } }, () =>
+      actions.updateRundown(rundown.id, { settings: next }),
+    );
   }
 
   function moveItem(from: number, to: number) {
@@ -350,8 +482,21 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         patchItem(item, patch);
       },
       remove: () => deleteItem(item),
+      ungroup: item.kind === "header" && !item.title_row ? () => ungroup(item) : undefined,
     };
   }
+
+  /** Actions for several selected rows at once. */
+  const multi = {
+    group: () => createGroup(selectedItems),
+    archive: () => void archiveRows(selectedItems),
+    duplicate: () => {
+      const last = items.findIndex((i) => i.id === selectedItems.at(-1)?.id);
+      let after = last;
+      for (const it of selectedItems) addItem(after++, { ...it, hard_start: null, locked: false }, false);
+    },
+    patch: (patch: ItemPatch) => selectedItems.filter((i) => !i.locked || "locked" in patch).forEach((i) => patchItem(i, patch)),
+  };
 
   // --- Keyboard: act on the selected row when nobody is typing in a cell -----------------
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -363,6 +508,15 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     }
     if (isTyping(e.target) || !selected) return;
     const mod = e.metaKey || e.ctrlKey;
+    if (selection.length > 1) {
+      if (e.key === "Escape") return setSelection([]);
+      if (!editable) return;
+      if (!mod && (e.key === "Backspace" || e.key === "Delete")) return (e.preventDefault(), multi.archive());
+      if (mod && e.key.toLowerCase() === "g") return (e.preventDefault(), multi.group());
+      if (mod && e.key.toLowerCase() === "d") return (e.preventDefault(), multi.duplicate());
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "g" && editable && selected.kind === "item") return (e.preventDefault(), createGroup([selected]));
     const shownPos = shown.indexOf(selectedIndex);
     const act = rowActions(selected, selectedIndex);
     const handled = () => e.preventDefault();
@@ -429,12 +583,17 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     commit({ type: "column/patch", id, patch }, { type: "column/patch", id, patch: before }, () => actions.updateColumn(id, patch));
   }
 
-  function deleteColumn(column: EditorColumn) {
-    commit({ type: "column/delete", id: column.id }, { type: "column/upsert", column }, () => actions.deleteColumn(column.id));
-    setUndo({
-      label: `Deleted column “${column.name}”.`,
-      run: () => commit({ type: "column/upsert", column }, { type: "column/delete", id: column.id }, () => actions.insertColumn(rundown.id, column)),
-    });
+  async function deleteColumn(column: EditorColumn) {
+    dispatch({ type: "column/delete", id: column.id });
+    setError(null);
+    const res = await actions.archiveColumn(column.id).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Couldn't save.", entryId: undefined }));
+    if (res.error || !res.entryId) {
+      dispatch({ type: "column/upsert", column });
+      return setError(res.error ?? "Couldn't archive the column.");
+    }
+    const entryId = res.entryId;
+    setArchiveVersion((v) => v + 1);
+    setUndo({ label: `Archived column “${column.name}”.`, run: () => void restoreEntry(entryId) });
   }
 
   function moveColumn(from: number, to: number) {
@@ -473,7 +632,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     requestAnimationFrame(() => document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
-  const colSpan = visibleColumns.length + 6;
+  const showPrivate = !view.hidePrivate;
+  const colSpan = visibleColumns.length + 6 + (showPrivate ? 1 : 0);
 
   const headerCell = "bg-surface px-2 pt-2 pb-2.5 text-left text-xs font-medium whitespace-nowrap text-muted";
 
@@ -516,6 +676,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         </div>
 
         <dl className="hidden items-stretch gap-0 lg:flex">
+          {settings.showPlanned !== false && (
           <HeaderStat label="Planned">
             <dl className="grid grid-cols-[auto_auto] gap-x-2.5 font-mono text-[11px] leading-[1.35] tabular-nums">
               <dt className="text-muted">Start</dt>
@@ -526,20 +687,26 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               <dd>{end == null ? "—" : formatClock(end, timeZone)}</dd>
             </dl>
           </HeaderStat>
+          )}
+          {settings.showOverUnder !== false && (
           <HeaderStat label="Over / under">
             <div className="flex items-baseline gap-4">
               <OverUnder label="Show" value={liveOverUnder} title="How far the live show is running over or under" />
               <OverUnder label="End" value={overUnder} title={overUnder == null ? "Set a start and target end" : "Planned end minus target end"} />
             </div>
           </HeaderStat>
+          )}
+          {settings.showTimeOfDay !== false && (
           <HeaderStat label="Time of day">
             <TimeOfDay timeZone={timeZone} />
           </HeaderStat>
+          )}
         </dl>
 
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
           <ViewsMenu rundownId={rundown.id} />
+          <SettingsMenu settings={settings} editable={editable} onChange={patchSettings} />
           <ThemeToggle />
         </div>
       </header>
@@ -554,8 +721,15 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
 
         {selected && (
           <SelectionPill
-            onClear={() => setSelectedId(null)}
-            menu={(done) => <RowActionsMenu item={selected} canFix={timings[selectedIndex]?.plannedStart != null && selected.kind === "item"} actions={rowActions(selected, selectedIndex)} onDone={done} />}
+            count={selection.length}
+            onClear={() => setSelection([])}
+            menu={(done) =>
+              selection.length > 1 ? (
+                <MultiActionsMenu items={selectedItems} actions={multi} onDone={done} />
+              ) : (
+                <RowActionsMenu item={selected} canFix={timings[selectedIndex]?.plannedStart != null && selected.kind === "item"} actions={rowActions(selected, selectedIndex)} onDone={done} />
+              )
+            }
             editable={editable}
           />
         )}
@@ -595,6 +769,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               <CollapseIcon open={allCollapsed} /> {allCollapsed ? "Expand all" : "Collapse all"}
             </button>
           )}
+          <ArchivedMenu rundownId={rundown.id} version={archiveVersion} editable={editable} onRestore={restoreEntry} onDeleted={() => setArchiveVersion((v) => v + 1)} />
           <PersonalViewMenu
             columns={columns.filter((c) => !c.hidden)}
             view={view}
@@ -650,6 +825,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                   <col key={c.id} style={{ width: c.width }} />
                 ))}
                 <col className="w-72" />
+                {showPrivate && <col className="w-60" />}
                 <col className="w-20" />
               </colgroup>
               <thead className="sticky top-0 z-20">
@@ -673,6 +849,11 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                   <th className={headerCell}>
                     <ColIcon>✎</ColIcon>Notes
                   </th>
+                  {showPrivate && (
+                    <th className={headerCell} title="Only you can see these notes">
+                      <ColIcon>◐</ColIcon>My notes
+                    </th>
+                  )}
                   <th className={headerCell} aria-label="Actions" />
                 </tr>
               </thead>
@@ -693,14 +874,14 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                       <Row
                         item={item}
                         index={index}
-                        number={numbers[index]!}
+                        number={settings.rowNumbers === false ? "" : numbers[index]!}
                         timing={timings[index]!}
                         segmentTotal={segments.get(item.id)}
                         columns={visibleColumns}
                         editable={editable}
                         timeZone={timeZone}
                         isLive={item.id === liveNow?.current_item_id}
-                        selected={item.id === selectedId}
+                        selected={selectionSet.has(item.id)}
                         fresh={fresh.has(item.id)}
                         collapsed={isSegment ? collapsed.has(item.id) : null}
                         hiddenCount={isSegment ? (groups.children.get(item.id)?.length ?? 0) : 0}
@@ -708,8 +889,11 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                         cardBottom={cardBottom}
                         lengthShare={groups.share[index] ?? null}
                         barColor={groups.color[index] ?? "var(--faint)"}
+                        groupFloated={Boolean(timed[index]?.floated) && !item.floated}
+                        privateNote={showPrivate ? (notes[item.id] ?? "") : undefined}
+                        onPrivateNote={(body) => savePrivateNote(item, body)}
                         onToggleCollapse={() => toggleCollapse(item.id)}
-                        onSelect={() => setSelectedId(item.id)}
+                        onSelect={(mods) => selectRow(item.id, mods)}
                         patchItem={patchItem}
                         setCell={setCell}
                         actions={rowActions(item, index)}
@@ -754,8 +938,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
 }
 
 /** Outline labels like Shoflo: title rows and segments are 1, 2, 3; items inside them 2.1, 2.2. */
-export function rowNumbers(items: Pick<EditorItem, "kind">[]): string[] {
-  let top = 0;
+export function rowNumbers(items: Pick<EditorItem, "kind">[], start = 1): string[] {
+  let top = start - 1;
   let inTop = 0;
   return items.map((item) => {
     if (item.kind === "header") {
@@ -764,7 +948,7 @@ export function rowNumbers(items: Pick<EditorItem, "kind">[]): string[] {
       return String(top);
     }
     inTop += 1;
-    return top ? `${top}.${inTop}` : String(inTop);
+    return top >= start ? `${top}.${inTop}` : String(inTop);
   });
 }
 
@@ -875,7 +1059,7 @@ function ViewsMenu({ rundownId }: { rundownId: string }) {
   );
 }
 
-function SelectionPill({ onClear, menu, editable }: { onClear: () => void; menu: (done: () => void) => ReactNode; editable: boolean }) {
+function SelectionPill({ count, onClear, menu, editable }: { count: number; onClear: () => void; menu: (done: () => void) => ReactNode; editable: boolean }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   return (
@@ -890,8 +1074,8 @@ function SelectionPill({ onClear, menu, editable }: { onClear: () => void; menu:
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1 font-medium text-fg hover:bg-accent/15"
       >
-        <span className="flex size-5 items-center justify-center rounded-full bg-accent text-[11px] text-accent-fg">1</span>
-        row selected ▾
+        <span className="flex size-5 items-center justify-center rounded-full bg-accent text-[11px] text-accent-fg">{count}</span>
+        {count === 1 ? "row" : "rows"} selected ▾
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
         {editable ? menu(() => setOpen(false)) : <p className="w-56 px-3 py-2 text-sm text-muted">View only. Press ⌘C to copy the row.</p>}
@@ -917,6 +1101,8 @@ function PersonalViewMenu({ columns, view, onChange, onEditColumns }: { columns:
           {columns.map((c) => (
             <Toggle key={c.id} label={c.name} on={!view.hiddenColumns.includes(c.id)} onChange={() => toggleColumn(c.id)} />
           ))}
+          <div className="my-1 h-px bg-line" />
+          <Toggle label="My notes (private)" on={!view.hidePrivate} onChange={() => onChange({ ...view, hidePrivate: !view.hidePrivate })} />
           <div className="my-1 h-px bg-line" />
           <Toggle label="Show hidden rows" on={!view.hideHiddenRows} onChange={() => onChange({ ...view, hideHiddenRows: !view.hideHiddenRows })} />
           {onEditColumns && (
@@ -1183,5 +1369,197 @@ function CollapseIcon({ open }: { open: boolean }) {
     <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
       <path d={open ? "M4 6l4-3 4 3M4 10l4 3 4-3" : "M4 3l4 3 4-3M4 13l4-3 4 3"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** Menu for several selected rows. */
+function MultiActionsMenu({
+  items,
+  actions: act,
+  onDone,
+}: {
+  items: EditorItem[];
+  actions: { group: () => void; archive: () => void; duplicate: () => void; patch: (p: ItemPatch) => void };
+  onDone: () => void;
+}) {
+  const run = (fn: () => void) => () => {
+    fn();
+    onDone();
+  };
+  const allLocked = items.every((i) => i.locked);
+  const allFloated = items.every((i) => i.floated);
+  const allHidden = items.every((i) => i.hidden);
+  const rowsOnly = items.some((i) => i.kind === "item");
+  const item = "flex w-full items-center justify-between gap-3 rounded-md px-3 py-1.5 text-left text-sm hover:bg-surface-3 disabled:pointer-events-none disabled:opacity-40";
+  return (
+    <div role="menu" className="w-64">
+      <div className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-widest text-muted uppercase">{items.length} rows</div>
+      <button role="menuitem" type="button" className={item} disabled={!rowsOnly} onClick={run(act.group)}>
+        Create group <span className="text-xs text-faint">⌘G</span>
+      </button>
+      <button role="menuitem" type="button" className={item} onClick={run(act.duplicate)}>
+        Duplicate rows <span className="text-xs text-faint">⌘D</span>
+      </button>
+      <div className="my-1 h-px bg-line" />
+      <div className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-widest text-muted uppercase">Highlight</div>
+      <div className="flex items-center gap-1.5 px-3 pb-2">
+        <button type="button" aria-label="No highlight" title="No highlight" onClick={run(() => act.patch({ color: null }))} className="size-6 rounded-md border border-line bg-bg" />
+        {(Object.keys(ROW_COLORS) as (keyof typeof ROW_COLORS)[]).map((c) => (
+          <button key={c} type="button" aria-label={ROW_COLORS[c].label} title={ROW_COLORS[c].label} onClick={run(() => act.patch({ color: c }))} className="size-6 rounded-md transition hover:scale-110" style={{ background: ROW_COLORS[c].hex }} />
+        ))}
+      </div>
+      <div className="my-1 h-px bg-line" />
+      <button role="menuitem" type="button" className={item} onClick={run(() => act.patch({ floated: !allFloated }))}>
+        {allFloated ? "Unfloat rows" : "Float rows"}
+      </button>
+      <button role="menuitem" type="button" className={item} onClick={run(() => act.patch({ locked: !allLocked }))}>
+        {allLocked ? "Unlock rows" : "Lock rows"}
+      </button>
+      <button role="menuitem" type="button" className={item} onClick={run(() => act.patch({ hidden: !allHidden }))}>
+        {allHidden ? "Show rows" : "Hide rows"}
+      </button>
+      <div className="my-1 h-px bg-line" />
+      <button role="menuitem" type="button" className={`${item} text-live hover:bg-live/10`} onClick={run(act.archive)}>
+        Archive rows <span className="text-xs opacity-70">⌫</span>
+      </button>
+    </div>
+  );
+}
+
+/** Archived rows and columns, with restore and delete forever. */
+function ArchivedMenu({ rundownId, version, editable, onRestore, onDeleted }: { rundownId: string; version: number; editable: boolean; onRestore: (id: string) => Promise<void>; onDeleted: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<RundownArchiveEntry[] | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void actions.listArchive(rundownId).then((res) => alive && setEntries(res.entries ?? []));
+    return () => {
+      alive = false;
+    };
+  }, [open, rundownId, version]);
+  return (
+    <>
+      <button ref={anchor} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${buttonStyles.secondary} rounded-full`}>
+        <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+          <rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M3 6v6.5a1 1 0 001 1h8a1 1 0 001-1V6M6.5 8.75h3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+        Archived
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <div className="w-80">
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Archived</div>
+          {entries == null ? (
+            <p className="px-3 py-2 text-sm text-muted">Loading…</p>
+          ) : entries.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-muted">Nothing archived. Archived rows and columns show up here so you can bring them back.</p>
+          ) : (
+            <ul className="max-h-80 overflow-y-auto">
+              {entries.map((e) => {
+                const count = e.kind === "items" && Array.isArray(e.payload) ? e.payload.length : 1;
+                return (
+                  <li key={e.id} className="flex items-center gap-2 rounded-md px-3 py-1.5 hover:bg-surface-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm">{e.label || (e.kind === "column" ? "Column" : "Rows")}</div>
+                      <div className="text-[11px] text-muted">
+                        {e.kind === "column" ? "Column" : count === 1 ? "1 row" : `${count} rows`} · {new Date(e.archived_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                      </div>
+                    </div>
+                    {editable && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy === e.id}
+                          onClick={async () => {
+                            setBusy(e.id);
+                            await onRestore(e.id);
+                            setBusy(null);
+                          }}
+                          className="rounded-full px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-50"
+                        >
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy === e.id}
+                          onClick={async () => {
+                            if (confirming !== e.id) return setConfirming(e.id);
+                            setBusy(e.id);
+                            const res = await actions.deleteArchive(e.id);
+                            setBusy(null);
+                            setConfirming(null);
+                            if (!res.error) onDeleted();
+                          }}
+                          className="rounded-full px-2 py-0.5 text-xs font-medium text-live hover:bg-live/10 disabled:opacity-50"
+                        >
+                          {confirming === e.id ? "Delete forever?" : "Delete"}
+                        </button>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** Rundown settings shared by everyone: which clocks the header shows and row numbering. */
+function SettingsMenu({ settings, editable, onChange }: { settings: RundownSettings; editable: boolean; onChange: (patch: Partial<RundownSettings>) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const toggle = (key: "showPlanned" | "showOverUnder" | "showTimeOfDay" | "rowNumbers") => editable && onChange({ [key]: settings[key] === false });
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-label="Rundown settings"
+        title="Rundown settings"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex size-9 items-center justify-center rounded-full border border-line text-muted transition hover:border-fg hover:text-fg aria-expanded:border-fg"
+      >
+        <svg viewBox="0 0 16 16" className="size-4" aria-hidden>
+          <path d="M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <div className="w-72">
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Header clocks</div>
+          <Toggle label="Planned start, duration, end" on={settings.showPlanned !== false} onChange={() => toggle("showPlanned")} />
+          <Toggle label="Over / under" on={settings.showOverUnder !== false} onChange={() => toggle("showOverUnder")} />
+          <Toggle label="Time of day" on={settings.showTimeOfDay !== false} onChange={() => toggle("showTimeOfDay")} />
+          <div className="my-1 h-px bg-line" />
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Row numbers</div>
+          <Toggle label="Show row numbers" on={settings.rowNumbers !== false} onChange={() => toggle("rowNumbers")} />
+          <label className="flex items-center justify-between px-3 py-1.5 text-sm">
+            Start at
+            <input
+              key={settings.startNumber ?? 1}
+              type="number"
+              min={0}
+              max={9999}
+              disabled={!editable}
+              defaultValue={settings.startNumber ?? 1}
+              onBlur={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isInteger(n) && n >= 0 && n <= 9999 && n !== (settings.startNumber ?? 1)) onChange({ startNumber: n });
+              }}
+              className="w-20 rounded-md border border-line bg-bg px-2 py-0.5 text-right font-mono text-xs outline-none focus:border-accent"
+            />
+          </label>
+          {!editable && <p className="px-3 pt-1 pb-2 text-xs text-muted">Only editors can change these.</p>}
+        </div>
+      </Popover>
+    </>
   );
 }

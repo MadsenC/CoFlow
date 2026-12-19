@@ -68,7 +68,7 @@ export function PrintView({ data }: { data: ViewData }) {
                 <tr key={item.id} className="break-inside-avoid border-b border-neutral-300 align-top">
                   <td className="py-1.5 pr-2 text-neutral-500">{++n}</td>
                   <td className="py-1.5 pr-2 font-mono whitespace-nowrap tabular-nums">
-                    {t.plannedStart != null ? formatClockTime(t.plannedStart, tz) : formatDuration(t.offsetSeconds)}
+                    {item.hide_time ? null : t.plannedStart != null ? formatClockTime(t.plannedStart, tz) : formatDuration(t.offsetSeconds)}
                   </td>
                   <td className="py-1.5 pr-2">
                     <div className="font-medium"><RichText value={item.title} /></div>

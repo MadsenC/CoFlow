@@ -52,7 +52,10 @@ export type RowActions = {
   cut: () => void;
   paste: (() => void) | null;
   patch: (patch: ItemPatch) => void;
+  /** Archive the row (a segment takes its rows with it). */
   remove: () => void;
+  /** Segments only: remove the segment band and keep its rows. */
+  ungroup?: () => void;
 };
 
 export type RowProps = {
@@ -76,8 +79,13 @@ export type RowProps = {
   /** Length relative to the longest item in its segment (0–1), drawn as a small bar. */
   lengthShare: number | null;
   barColor: string;
+  /** The row sits in a floated segment. */
+  groupFloated: boolean;
+  /** This person's private note, or undefined when the column is turned off. */
+  privateNote: string | undefined;
+  onPrivateNote: (body: string) => void;
   onToggleCollapse: () => void;
-  onSelect: () => void;
+  onSelect: (mods?: { shift: boolean; toggle: boolean }) => void;
   patchItem: (item: EditorItem, patch: ItemPatch) => void;
   setCell: (item: EditorItem, columnId: string, value: Json | null) => void;
   actions: RowActions;
@@ -101,6 +109,9 @@ export function Row({
   cardBottom,
   lengthShare,
   barColor,
+  groupFloated,
+  privateNote,
+  onPrivateNote,
   onToggleCollapse,
   onSelect,
   patchItem,
@@ -133,7 +144,7 @@ export function Row({
       data-row={item.id}
       style={{ ...rowStyle(item, selected, isLive), transform: CSS.Translate.toString(transform), transition }}
       onPointerDown={(e) => {
-        if (!(e.target as HTMLElement).closest("input,textarea,select,button")) onSelect();
+        if (!(e.target as HTMLElement).closest("input,textarea,select,button")) onSelect({ shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey });
       }}
       className={`group ${isBand ? "align-middle" : "align-top"} ${item.hidden ? "opacity-45" : ""} ${fresh ? "animate-row-in" : ""} ${
         isDragging ? "relative z-30 shadow-2xl shadow-black/25" : ""
@@ -156,7 +167,7 @@ export function Row({
           )}
           <button
             type="button"
-            onClick={onSelect}
+            onClick={(e) => onSelect({ shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })}
             aria-label={`Select ${label}`}
             aria-pressed={selected}
             className={`mt-0.5 flex min-w-9 items-center justify-center gap-1 rounded-md px-1.5 font-semibold tabular-nums transition-colors ${
@@ -203,9 +214,9 @@ export function Row({
               {hiddenCount} {hiddenCount === 1 ? "row" : "rows"}
             </button>
           )}
-          {!isBand && (item.floated || item.hidden) && (
-            <span className="mt-1.5 flex shrink-0 gap-1">
-              {item.floated && <Badge>Floated</Badge>}
+          {!isTitle && (item.floated || item.hidden || groupFloated) && (
+            <span className={`flex shrink-0 gap-1 ${isBand ? "self-center" : "mt-1.5"}`}>
+              {(item.floated || groupFloated) && <Badge>Floated</Badge>}
               {item.hidden && <Badge>Hidden</Badge>}
             </span>
           )}
@@ -213,7 +224,7 @@ export function Row({
       </td>
 
       <td className={`${cell} px-2 font-mono text-xs tabular-nums`}>
-        {isTitle ? null : item.floated ? (
+        {isTitle || (!isBand && item.hide_time) ? null : item.floated || groupFloated ? (
           <span className="leading-8 opacity-50">—</span>
         ) : isHard ? (
           <div className="-mx-2 flex items-start">
@@ -253,11 +264,22 @@ export function Row({
         )}
       </td>
 
-      <td className={`${cell} font-mono tabular-nums`} colSpan={isBand ? columns.length + 2 : undefined}>
+      <td className={`${cell} font-mono tabular-nums`} colSpan={isBand ? columns.length + 2 + (privateNote !== undefined ? 1 : 0) : undefined}>
         {isTitle ? null : isBand ? (
           segmentTotal != null && (
             <div className="flex flex-wrap items-center gap-1.5">
               <Chip label="Total">{formatDuration(segmentTotal)}</Chip>
+              {item.target_seconds != null && (
+                <>
+                  <Chip label="Target">{formatDuration(item.target_seconds)}</Chip>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${segmentTotal > item.target_seconds ? "bg-live/15 text-live" : segmentTotal < item.target_seconds ? "bg-ok/15 text-ok" : "bg-black/10"}`}
+                    title="Segment total minus its target"
+                  >
+                    {segmentTotal === item.target_seconds ? "On target" : `${segmentTotal > item.target_seconds ? "+" : "−"}${formatDuration(Math.abs(segmentTotal - item.target_seconds))}`}
+                  </span>
+                </>
+              )}
               {timing.plannedStart != null && (
                 <Chip label="Start → end">
                   {formatClock(timing.plannedStart, timeZone, false)} → {formatClock(timing.plannedStart + segmentTotal * 1000, timeZone, false)}
@@ -274,7 +296,7 @@ export function Row({
                 col="duration"
                 label={`Duration of ${label}`}
                 disabled={!canEdit}
-                className={item.floated ? "italic opacity-60" : ""}
+                className={item.floated || groupFloated ? "italic opacity-60" : ""}
                 onCommit={(text) => {
                   const seconds = parseDuration(text);
                   if (seconds == null) return false;
@@ -301,6 +323,12 @@ export function Row({
       {!isBand && (
         <td className={`${cell} px-0.5`}>
           <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!canEdit} rich onCommit={(notes) => patchItem(item, { notes })} />
+        </td>
+      )}
+
+      {!isBand && privateNote !== undefined && (
+        <td className={`${cell} px-0.5`}>
+          <TextCell value={privateNote} row={index} col="private" label={`Your private note for ${label}`} disabled={false} rich onCommit={onPrivateNote} />
         </td>
       )}
 
@@ -410,6 +438,14 @@ export function RowActionsMenu({ item, canFix, actions, onDone }: { item: Editor
         ))}
       </div>
       <Divider />
+      {isBand && !item.title_row && (
+        <>
+          <TargetField item={item} disabled={locked} onCommit={(target_seconds) => actions.patch({ target_seconds })} />
+          <MenuItem onClick={run(() => actions.patch({ floated: !item.floated }))} disabled={locked} hint="Leave every row in this segment out of timing">
+            {item.floated ? "Unfloat segment" : "Float segment"}
+          </MenuItem>
+        </>
+      )}
       {!isBand && (
         <>
           <MenuItem onClick={run(() => actions.patch({ hard_start: isHard ? null : "fix" }))} disabled={locked || (!isHard && !canFix)} hint={!isHard && !canFix ? "Set the rundown start first" : undefined}>
@@ -418,13 +454,16 @@ export function RowActionsMenu({ item, canFix, actions, onDone }: { item: Editor
           <MenuItem onClick={run(() => actions.patch({ floated: !item.floated }))} disabled={locked} hint="Leave out of timing">
             {item.floated ? "Unfloat row" : "Float row"}
           </MenuItem>
+          <MenuItem onClick={run(() => actions.patch({ hide_time: !item.hide_time }))} disabled={locked} hint="Leave the start time blank">
+            {item.hide_time ? "Show start time" : "Hide start time"}
+          </MenuItem>
         </>
       )}
       <MenuItem onClick={run(() => actions.patch({ locked: !locked }))} shortcut={`${m}⇧L`}>
         {locked ? "Unlock row" : "Lock row"}
       </MenuItem>
       <MenuItem onClick={run(() => actions.patch({ hidden: !item.hidden }))} disabled={locked} hint="Hidden from show views">
-        {item.hidden ? "Show row" : "Hide row"}
+        {item.hidden ? (isBand && !item.title_row ? "Show segment" : "Show row") : isBand && !item.title_row ? "Hide segment" : "Hide row"}
       </MenuItem>
       {isBand ? (
         <>
@@ -434,6 +473,11 @@ export function RowActionsMenu({ item, canFix, actions, onDone }: { item: Editor
           <MenuItem onClick={run(() => actions.patch({ kind: "item", title_row: false }))} disabled={locked}>
             Convert to item
           </MenuItem>
+          {actions.ungroup && !item.title_row && (
+            <MenuItem onClick={run(actions.ungroup)} disabled={locked} hint="Remove the segment band and keep its rows">
+              Ungroup
+            </MenuItem>
+          )}
         </>
       ) : (
         <MenuItem onClick={run(() => actions.patch({ kind: "header", hard_start: null, floated: false }))} disabled={locked}>
@@ -450,8 +494,8 @@ export function RowActionsMenu({ item, canFix, actions, onDone }: { item: Editor
       <MenuItem onClick={run(() => actions.insert("below", "header"))}>Insert segment below</MenuItem>
       <MenuItem onClick={run(() => actions.insert("above", "header", true))}>Insert title row above</MenuItem>
       <Divider />
-      <MenuItem onClick={run(actions.remove)} disabled={locked} danger shortcut="⌫">
-        Delete row
+      <MenuItem onClick={run(actions.remove)} disabled={locked} danger shortcut="⌫" hint="Archived rows can be restored from Archived">
+        {isBand && !item.title_row ? "Archive segment" : "Archive row"}
       </MenuItem>
     </div>
   );
@@ -616,5 +660,41 @@ export function CardGap({ colSpan }: { colSpan: number }) {
     <tr aria-hidden>
       <td colSpan={colSpan} className="h-4 p-0" />
     </tr>
+  );
+}
+
+/** Target length for a segment, typed as m:ss or h:mm:ss; empty clears it. */
+function TargetField({ item, disabled, onCommit }: { item: EditorItem; disabled: boolean; onCommit: (seconds: number | null) => void }) {
+  const initial = item.target_seconds != null ? formatDuration(item.target_seconds) : "";
+  const [value, setValue] = useState(initial);
+  const [bad, setBad] = useState(false);
+  const save = () => {
+    const text = value.trim();
+    if (!text) {
+      if (item.target_seconds != null) onCommit(null);
+      return setBad(false);
+    }
+    const seconds = parseDuration(text);
+    if (seconds == null) return setBad(true);
+    setBad(false);
+    if (seconds !== item.target_seconds) onCommit(seconds);
+  };
+  return (
+    <label className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
+      <span>Target length</span>
+      <input
+        value={value}
+        disabled={disabled}
+        placeholder="—"
+        aria-invalid={bad}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") save();
+        }}
+        className="w-20 rounded-md border border-line bg-bg px-2 py-0.5 text-right font-mono text-xs outline-none focus:border-accent aria-[invalid=true]:border-live"
+      />
+    </label>
   );
 }

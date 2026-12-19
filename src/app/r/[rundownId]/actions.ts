@@ -4,7 +4,7 @@
 // and rolls back if the result has an error. RLS decides who may write; these actions only
 // whitelist fields and turn "0 rows updated" (no edit rights) into an error.
 import { requireUser } from "@/lib/auth";
-import { ROW_COLORS, type ColumnType, type Json, type RowColor } from "@/lib/database.types";
+import { ROW_COLORS, type ColumnType, type Json, type RowColor, type RundownArchiveEntry, type RundownSettings } from "@/lib/database.types";
 import type { ColumnPatch, ItemPatch, RundownPatch } from "@/components/editor/rundown-state";
 
 export type ActionResult = { error?: string };
@@ -18,8 +18,9 @@ function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): 
   return out;
 }
 
-function validItemExtras(row: { color?: unknown; hard_start?: unknown; title_row?: unknown; floated?: unknown; locked?: unknown; hidden?: unknown }) {
-  for (const flag of [row.title_row, row.floated, row.locked, row.hidden]) if (flag !== undefined && typeof flag !== "boolean") return false;
+function validItemExtras(row: { color?: unknown; hard_start?: unknown; title_row?: unknown; floated?: unknown; locked?: unknown; hidden?: unknown; hide_time?: unknown; target_seconds?: unknown }) {
+  for (const flag of [row.title_row, row.floated, row.locked, row.hidden, row.hide_time]) if (flag !== undefined && typeof flag !== "boolean") return false;
+  if (row.target_seconds != null && !validDuration(row.target_seconds)) return false;
   if (row.color != null && !(ROW_COLORS as readonly unknown[]).includes(row.color)) return false;
   if (row.hard_start != null && (typeof row.hard_start !== "string" || Number.isNaN(Date.parse(row.hard_start)))) return false;
   return true;
@@ -40,8 +41,31 @@ async function done(q: PromiseLike<{ data: unknown[] | null; error: { message: s
   return {};
 }
 
+const SETTING_FLAGS = ["showPlanned", "showOverUnder", "showTimeOfDay", "rowNumbers"] as const;
+
+function cleanSettings(input: unknown): RundownSettings | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const s = input as Record<string, unknown>;
+  const out: RundownSettings = {};
+  for (const k of SETTING_FLAGS) {
+    if (s[k] === undefined) continue;
+    if (typeof s[k] !== "boolean") return null;
+    out[k] = s[k] as boolean;
+  }
+  if (s.startNumber !== undefined) {
+    if (typeof s.startNumber !== "number" || !Number.isInteger(s.startNumber) || s.startNumber < 0 || s.startNumber > 9999) return null;
+    out.startNumber = s.startNumber;
+  }
+  return out;
+}
+
 export async function updateRundown(id: string, input: RundownPatch): Promise<ActionResult> {
-  const patch = pick(input, ["name", "scheduled_start", "target_end"] as const);
+  const patch = pick(input, ["name", "scheduled_start", "target_end", "settings"] as const);
+  if (patch.settings !== undefined) {
+    const settings = cleanSettings(patch.settings);
+    if (!settings) return { error: "Invalid settings." };
+    patch.settings = settings as Json;
+  }
   if (patch.name !== undefined && !(patch.name = patch.name.trim())) return { error: "Name can't be empty." };
   if (!validTimestamp(patch.scheduled_start ?? null) || !validTimestamp(patch.target_end ?? null)) return { error: "Invalid time." };
   const { supabase } = await requireUser();
@@ -64,9 +88,11 @@ export async function insertItem(
     floated?: boolean;
     locked?: boolean;
     hidden?: boolean;
+    target_seconds?: number | null;
+    hide_time?: boolean;
   },
 ): Promise<ActionResult> {
-  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start", "title_row", "floated", "locked", "hidden"] as const);
+  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time"] as const);
   if (!validItemExtras(row)) return { error: "Invalid row color or start time." };
   if (row.duration_seconds !== undefined && !validDuration(row.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
@@ -74,7 +100,7 @@ export async function insertItem(
 }
 
 export async function updateItem(id: string, input: ItemPatch): Promise<ActionResult> {
-  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start", "title_row", "floated", "locked", "hidden"] as const);
+  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time"] as const);
   if (!validItemExtras(patch)) return { error: "Invalid row color or start time." };
   if (patch.duration_seconds !== undefined && !validDuration(patch.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
@@ -123,4 +149,59 @@ export async function updateColumn(id: string, input: ColumnPatch): Promise<Acti
 export async function deleteColumn(id: string): Promise<ActionResult> {
   const { supabase } = await requireUser();
   return done(supabase.from("rundown_columns").delete().eq("id", id).select("id"));
+}
+
+// --- Archive -----------------------------------------------------------------------------------
+
+export async function archiveItems(rundownId: string, ids: string[], label: string): Promise<ActionResult & { entryId?: string }> {
+  if (ids.length === 0) return { error: "Nothing to archive." };
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase.rpc("archive_items", { rid: rundownId, item_ids: ids, entry_label: label.slice(0, 200) });
+  if (error) return { error: error.message };
+  return { entryId: data as string };
+}
+
+export async function archiveColumn(id: string): Promise<ActionResult & { entryId?: string }> {
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase.rpc("archive_column", { cid: id });
+  if (error) return { error: error.message };
+  return { entryId: data as string };
+}
+
+/** Restores an archived entry and returns its rows (items) or column. */
+export async function restoreArchive(entryId: string): Promise<ActionResult & { payload?: Json }> {
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase.rpc("restore_archive", { aid: entryId });
+  if (error) return { error: error.message };
+  return { payload: data as Json };
+}
+
+export async function listArchive(rundownId: string): Promise<ActionResult & { entries?: RundownArchiveEntry[] }> {
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase
+    .from("rundown_archive")
+    .select("id, rundown_id, kind, payload, label, archived_by, archived_at")
+    .eq("rundown_id", rundownId)
+    .order("archived_at", { ascending: false })
+    .limit(200);
+  if (error) return { error: error.message };
+  return { entries: (data ?? []) as RundownArchiveEntry[] };
+}
+
+/** Permanently deletes an archived entry. */
+export async function deleteArchive(entryId: string): Promise<ActionResult> {
+  const { supabase } = await requireUser();
+  return done(supabase.from("rundown_archive").delete().eq("id", entryId).select("id"));
+}
+
+// --- Private notes -----------------------------------------------------------------------------
+
+export async function setPrivateNote(itemId: string, body: string): Promise<ActionResult> {
+  if (body.length > 20000) return { error: "That note is too long." };
+  const { supabase, userId } = await requireUser();
+  if (!body.trim()) {
+    const { error } = await supabase.from("item_private_notes").delete().eq("item_id", itemId).eq("user_id", userId);
+    return error ? { error: error.message } : {};
+  }
+  return done(supabase.from("item_private_notes").upsert({ item_id: itemId, user_id: userId, body }).select("item_id"));
 }
