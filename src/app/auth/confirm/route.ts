@@ -1,3 +1,4 @@
+import { requestOrigin } from "@/lib/origin";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -20,5 +21,5 @@ export async function GET(request: NextRequest) {
       : { error: new Error("Missing sign-in code") };
 
   const target = error ? `/login?error=${encodeURIComponent(error.message)}` : next;
-  return NextResponse.redirect(new URL(target, url.origin));
+  return NextResponse.redirect(new URL(target, requestOrigin(request)));
 }

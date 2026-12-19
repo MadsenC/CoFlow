@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRundownPings } from "@/lib/realtime/hooks";
 import { estimateClockOffset, type ClockSample } from "@/lib/show-views";
 import type { ViewData, ViewLoader } from "./types";
 
-const POLL_MS = 2000;
 const TICK_MS = 250;
 const MAX_SAMPLES = 8;
 
@@ -19,10 +19,9 @@ export type LiveView = {
 };
 
 /**
- * Keeps a show view current: re-reads the rundown and live state every couple of seconds and
- * whenever the tab regains focus, and ticks a clock corrected for this device's offset from the
- * server. The real-time workstream can replace polling with a Realtime subscription here without
- * touching the views.
+ * Keeps a show view current: re-reads the rundown and live state whenever the database pings
+ * that it changed (Realtime broadcast, see useRundownPings), on reconnect and tab focus, and
+ * ticks a clock corrected for this device's offset from the server.
  */
 export function useLiveView(initial: ViewData, load: ViewLoader): LiveView {
   const [data, setData] = useState(initial);
@@ -56,23 +55,14 @@ export function useLiveView(initial: ViewData, load: ViewLoader): LiveView {
     }
   }, [load]);
 
-  useEffect(() => {
-    const kick = setTimeout(refresh, 0);
-    const poll = setInterval(refresh, POLL_MS);
-    const tick = setInterval(() => setNow(Date.now() + offset.current), TICK_MS);
-    const onVisible = () => document.visibilityState === "visible" && refresh();
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", refresh);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(poll);
-      clearInterval(tick);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", refresh);
-    };
-  }, [refresh]);
+  const status = useRundownPings(initial.rundown.id, refresh);
 
-  return { data, now, reconnecting, gone };
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now() + offset.current), TICK_MS);
+    return () => clearInterval(tick);
+  }, []);
+
+  return { data, now, reconnecting: reconnecting || status === "reconnecting", gone };
 }
 
 /** Keeps the screen awake while a timer or display view is open, where the browser allows it. */
