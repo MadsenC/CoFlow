@@ -81,6 +81,8 @@ export type RowProps = {
   columns: EditorColumn[];
   editable: boolean;
   timeZone: string;
+  /** The rundown's scheduled start, ms: the date used when a start time is typed into an unanchored row. */
+  rundownStart: number | null;
   isLive: boolean;
   selected: boolean;
   fresh: boolean;
@@ -100,6 +102,8 @@ export type RowProps = {
   onPrivateNote: (body: string) => void;
   onToggleCollapse: () => void;
   onSelect: (mods?: { shift: boolean; toggle: boolean }) => void;
+  /** Right-click: open the row menu at the pointer. */
+  onContextMenu?: (x: number, y: number) => void;
   patchItem: (item: EditorItem, patch: ItemPatch) => void;
   setCell: (item: EditorItem, columnId: string, value: Json | null) => void;
   actions: RowActions;
@@ -114,6 +118,7 @@ export function Row({
   columns,
   editable,
   timeZone,
+  rundownStart,
   isLive,
   selected,
   fresh,
@@ -128,6 +133,7 @@ export function Row({
   onPrivateNote,
   onToggleCollapse,
   onSelect,
+  onContextMenu,
   patchItem,
   setCell,
   actions,
@@ -139,7 +145,7 @@ export function Row({
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !canEdit });
   const label = item.title || (isTitle ? "title" : isBand ? "segment" : `row ${number}`);
   const cells = cellsOf(item);
-  const isHard = !isBand && !item.floated && item.hard_start != null;
+  const isHard = !isTitle && !item.floated && item.hard_start != null;
   const showProjected = !item.floated && timing.projectedStart != null && timing.plannedStart != null && Math.abs(timing.projectedStart - timing.plannedStart) >= 1000;
   const pad = isTitle ? "py-4" : isBand ? "py-3" : "py-1";
 
@@ -158,7 +164,21 @@ export function Row({
       data-row={item.id}
       style={{ ...rowStyle(item, selected, isLive), transform: CSS.Translate.toString(transform), transition }}
       onPointerDown={(e) => {
+        if (e.button !== 0) return;
         if (!(e.target as HTMLElement).closest("input,textarea,select,button")) onSelect({ shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey });
+      }}
+      onMouseDownCapture={(e) => {
+        // A right-click shouldn't put a cell into edit mode (that would swap in the browser menu).
+        if (e.button !== 2 || !onContextMenu) return;
+        const field = (e.target as HTMLElement).closest("input,textarea,select");
+        if (!field || field !== document.activeElement) e.preventDefault();
+      }}
+      onContextMenu={(e) => {
+        // Keep the browser menu (copy, paste, spelling) while typing in a cell.
+        const t = e.target as HTMLElement;
+        if (!onContextMenu || (t.closest("input,textarea") && t === document.activeElement)) return;
+        e.preventDefault();
+        onContextMenu(e.clientX, e.clientY);
       }}
       className={`group ${isBand ? "align-middle" : "align-top"} ${item.hidden ? "opacity-45" : ""} ${fresh ? "animate-row-in" : ""} ${
         isDragging ? "relative z-30 shadow-2xl shadow-black/25" : ""
@@ -209,7 +229,12 @@ export function Row({
               <Chevron />
             </button>
           )}
-          {isBand && !isTitle && <span className="size-2.5 shrink-0 self-center rounded-[3px]" style={{ background: dot }} aria-hidden />}
+          {isBand && !isTitle &&
+            (canEdit ? (
+              <SegmentColorButton item={item} label={label} dot={dot} onPick={(color) => patchItem(item, { color })} />
+            ) : (
+              <span className="size-2.5 shrink-0 self-center rounded-[3px]" style={{ background: dot }} aria-hidden />
+            ))}
           <div className={`min-w-0 flex-1 rounded-md ${ALIGN_INHERIT}`} style={cellStyleFor(item, "title")}>
             <TextCell
               value={item.title}
@@ -241,22 +266,42 @@ export function Row({
         {isTitle || (!isBand && item.hide_time) ? null : item.floated || groupFloated ? (
           <span className="leading-8 opacity-50">—</span>
         ) : isHard ? (
-          <div className="-mx-2 flex items-start">
-            <span className="mt-2 ml-1.5 text-[10px] text-accent" title="Fixed start time" aria-hidden>
+          <div className={`-mx-2 flex ${isBand ? "items-center" : "items-start"}`}>
+            <span className={`${isBand ? "" : "mt-2"} ml-1.5 text-[10px] text-accent`} title="Fixed start time" aria-hidden>
               ⊤
             </span>
             <TextCell
               value={formatClock(Date.parse(item.hard_start!), timeZone)}
               row={index}
               col="start"
-              label={`Fixed start time of ${label}`}
+              label={`Fixed start time of ${label}. Clear it to let the start follow.`}
               disabled={!canEdit}
               className="pl-1 font-semibold"
               onCommit={(text) => {
+                if (!text.trim()) return patchItem(item, { hard_start: null });
                 const ms = withClockTime(Date.parse(item.hard_start!), text, timeZone);
                 if (ms == null) return false;
                 const iso = new Date(ms).toISOString();
                 if (iso !== new Date(item.hard_start!).toISOString()) patchItem(item, { hard_start: iso });
+              }}
+            />
+          </div>
+        ) : canEdit ? (
+          // Typing a time pins the row (or segment) to it, like Shoflo's fixed start.
+          <div className="-mx-2">
+            <TextCell
+              value={timing.plannedStart == null ? "" : formatClock(timing.plannedStart, timeZone)}
+              placeholder={`+${formatDuration(timing.offsetSeconds)}`}
+              row={index}
+              col="start"
+              label={`Start time of ${label}. Type a time to fix it.`}
+              onCommit={(text) => {
+                if (!text.trim()) return;
+                const base = timing.plannedStart ?? rundownStart ?? Date.now();
+                const ms = withClockTime(base, text, timeZone);
+                if (ms == null) return false;
+                if (timing.plannedStart != null && Math.abs(ms - timing.plannedStart) < 1000) return;
+                patchItem(item, { hard_start: new Date(ms).toISOString() });
               }}
             />
           </div>
@@ -354,7 +399,7 @@ export function Row({
                 +
               </IconButton>
             )}
-            <RowMenuButton item={item} label={label} canFix={!isBand && timing.plannedStart != null} actions={actions} />
+            <RowMenuButton item={item} label={label} canFix={!isTitle && timing.plannedStart != null} actions={actions} />
           </span>
         )}
       </td>
@@ -455,6 +500,9 @@ export function RowActionsMenu({ item, canFix, actions, onDone }: { item: Editor
       {isBand && !item.title_row && (
         <>
           <TargetField item={item} disabled={locked} onCommit={(target_seconds) => actions.patch({ target_seconds })} />
+          <MenuItem onClick={run(() => actions.patch({ hard_start: isHard ? null : "fix" }))} disabled={locked || (!isHard && !canFix)} hint={!isHard && !canFix ? "Set the rundown start first" : "Or type a time in the Start column"}>
+            {isHard ? "Let segment start follow" : "Fix segment start time"}
+          </MenuItem>
           <MenuItem onClick={run(() => actions.patch({ floated: !item.floated }))} disabled={locked} hint="Leave every row in this segment out of timing">
             {item.floated ? "Unfloat segment" : "Float segment"}
           </MenuItem>
@@ -537,6 +585,40 @@ function Divider() {
   return <div className="my-1 h-px bg-line" />;
 }
 
+/** The color square on a segment band: click it to pick the segment's color. */
+function SegmentColorButton({ item, label, dot, onPick }: { item: EditorItem; label: string; dot: string; onPick: (c: RowColor | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const pick = (c: RowColor | null) => {
+    onPick(c);
+    setOpen(false);
+  };
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-label={`Color of ${label}`}
+        title="Segment color"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="-m-1 flex size-5 shrink-0 items-center justify-center self-center rounded-md transition hover:bg-black/10 dark:hover:bg-white/10"
+      >
+        <span className="size-2.5 rounded-[3px] transition-transform group-hover:scale-125" style={{ background: dot }} />
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold tracking-widest text-muted uppercase">Segment color</div>
+        <div className="flex items-center gap-1.5 px-2 pb-1.5">
+          <Swatch active={item.color == null} label="No color" onClick={() => pick(null)} style={{ background: "var(--bg)" }} />
+          {(Object.keys(ROW_COLORS) as RowColor[]).map((c) => (
+            <Swatch key={c} active={item.color === c} label={ROW_COLORS[c].label} onClick={() => pick(c)} style={{ background: ROW_COLORS[c].hex }} />
+          ))}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
 function Swatch({ active, label, onClick, style }: { active: boolean; label: string; onClick: () => void; style: CSSProperties }) {
   return (
     <button
@@ -556,6 +638,57 @@ function Swatch({ active, label, onClick, style }: { active: boolean; label: str
  * A floating panel rendered into <body>, positioned under its anchor. Living outside the
  * grid's scroll container means rounded, overflow-clipped containers never cut it off.
  */
+/** A menu at the pointer, kept inside the window. Closes on outside click, Escape, scroll or resize. */
+export function ContextMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useLayoutEffect(() => {
+    const p = panel.current;
+    if (!p) return;
+    const left = Math.max(8, Math.min(x, window.innerWidth - p.offsetWidth - 8));
+    const top = y + p.offsetHeight > window.innerHeight - 8 ? Math.max(8, y - p.offsetHeight) : y;
+    setPos({ top, left });
+  }, [x, y]);
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => {
+      if (!panel.current?.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    const onScroll = (e: Event) => {
+      if (!panel.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  return createPortal(
+    <div
+      ref={panel}
+      role="menu"
+      aria-label="Row actions"
+      style={{ top: pos?.top ?? y, left: pos?.left ?? x, visibility: pos ? "visible" : "hidden" }}
+      onContextMenu={(e) => e.preventDefault()}
+      className="fixed z-50 max-h-[85vh] origin-top-left animate-menu-in overflow-auto rounded-xl border border-line-strong bg-surface-2 p-1.5 text-fg shadow-2xl shadow-black/20"
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 export function Popover({ anchor, open, onClose, align = "start", children }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; align?: "start" | "end"; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -711,12 +844,13 @@ function LockIcon() {
 }
 
 /** A dashed divider before a fixed start: open time to fill, or time the rows before run into it. */
-export function GapRow({ seconds, colSpan }: { seconds: number; colSpan: number }) {
+/** Open time or overrun before a fixed start. `between`: it sits between two segment cards, outside any card. */
+export function GapRow({ seconds, colSpan, between = false }: { seconds: number; colSpan: number; between?: boolean }) {
   const over = seconds < 0;
   return (
     <tr>
-      <td colSpan={colSpan} className="border-x border-b border-line bg-bg p-0">
-        <div className={`sticky left-16 flex max-w-xl items-center gap-3 py-1 pl-6 font-mono text-[11px] ${over ? "font-semibold text-live" : "text-[color-mix(in_oklab,var(--warn)_75%,var(--fg))]"}`}>
+      <td colSpan={colSpan} className={between ? "p-0" : "border-x border-b border-line bg-bg p-0"}>
+        <div className={`sticky left-16 flex max-w-xl items-center gap-3 ${between ? "py-1.5" : "py-1"} pl-6 font-mono text-[11px] ${over ? "font-semibold text-live" : "text-[color-mix(in_oklab,var(--warn)_75%,var(--fg))]"}`}>
           <span className="h-px flex-1 border-t border-dashed border-current opacity-60" />
           {over ? `${formatDuration(-seconds)} over into the fixed start` : `${formatDuration(seconds)} open before the fixed start`}
           <span className="h-px flex-1 border-t border-dashed border-current opacity-60" />
