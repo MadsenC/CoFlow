@@ -195,3 +195,21 @@ describe("withGroupFlags", () => {
     expect(out[5]).toBe(items[5]);
   });
 });
+
+describe("segment start times", () => {
+  it("pins the segment's first row to the segment's fixed start", () => {
+    const start = Date.parse("2026-12-19T18:00:00Z");
+    const items = [
+      { id: "a", kind: "item" as const, duration_seconds: 600 },
+      { id: "s", kind: "header" as const, duration_seconds: 0, hard_start: "2026-12-19T18:30:00Z" },
+      { id: "b", kind: "item" as const, duration_seconds: 300 },
+      { id: "t", kind: "header" as const, duration_seconds: 0, title_row: true, hard_start: "2026-12-19T20:00:00Z" },
+    ];
+    const t = computeTimings(items, start, null, 0);
+    expect(t[1]!.plannedStart).toBe(Date.parse("2026-12-19T18:30:00Z"));
+    expect(t[1]!.gapSeconds).toBe(20 * 60);
+    expect(t[2]!.plannedStart).toBe(Date.parse("2026-12-19T18:30:00Z"));
+    // Title rows can't be pinned.
+    expect(t[3]!.plannedStart).toBe(Date.parse("2026-12-19T18:35:00Z"));
+  });
+});

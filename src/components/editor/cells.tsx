@@ -41,6 +41,9 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
   const [editing, setEditing] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const cancelled = useRef(false);
+  // The value when editing began: if the draft still equals it, nothing was typed, so don't save
+  // (the saved or computed value may have changed underneath, e.g. a start time).
+  const atFocus = useRef(value);
 
   function commit() {
     setEditing(false);
@@ -48,7 +51,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
       cancelled.current = false;
       return;
     }
-    if (draft === value) return;
+    if (draft === value || draft === atFocus.current) return;
     if (onCommit(draft) === false) {
       // Flash the cell red; it has already reverted to the saved value.
       setInvalid(true);
@@ -85,6 +88,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
         tabIndex={disabled ? -1 : 0}
         onFocus={() => {
           if (disabled) return;
+          atFocus.current = value;
           setDraft(value);
           setEditing(true);
           setInvalid(false);
@@ -106,6 +110,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
         placeholder={placeholder}
         disabled={disabled}
         onFocus={() => {
+          if (!rich) atFocus.current = value;
           setDraft(value);
           setEditing(true);
           setInvalid(false);
@@ -126,6 +131,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
       placeholder={placeholder}
       disabled={disabled}
       onFocus={() => {
+        atFocus.current = value;
         setDraft(value);
         setEditing(true);
         setInvalid(false);

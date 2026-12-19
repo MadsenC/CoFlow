@@ -95,7 +95,8 @@ export function computeTimings(
   let projectedCursor: number | null = null;
 
   return items.map((item, index) => {
-    const hard = item.kind === "item" && !item.floated ? hardStartOf(item) : null;
+    // Items and segments (not title rows) can be pinned to a clock time.
+    const hard = !item.floated && !(item.kind === "header" && item.title_row) ? hardStartOf(item) : null;
     let gapSeconds: number | null = null;
     if (hard != null) {
       if (cursor != null) gapSeconds = Math.round((hard - cursor) / 1000);

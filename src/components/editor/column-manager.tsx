@@ -16,8 +16,8 @@ export const COLUMN_TYPE_LABELS: Record<ColumnType, string> = {
   time: "Preset time",
   person: "Person",
   dropdown: "Dropdown",
-  timestamp: "Timestamp (stamp the clock)",
-  over_under: "Over/Under (logged actual)",
+  timestamp: "Timestamp",
+  over_under: "Over/Under",
 };
 
 type Props = {
@@ -28,6 +28,12 @@ type Props = {
   onDelete: (column: EditorColumn) => void;
   onMove: (from: number, to: number) => void;
   onClose: () => void;
+};
+
+const TYPE_HINTS: Partial<Record<ColumnType, string>> = {
+  time: "A fixed clock time you type in.",
+  timestamp: "Click a cell to stamp the current time.",
+  over_under: "Filled in from logged run times when you call the show.",
 };
 
 export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onMove, onClose }: Props) {
@@ -47,14 +53,17 @@ export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onM
   }
 
   return (
-    <aside aria-label="Columns" className="w-full max-w-md rounded-lg border border-line bg-surface p-4 shadow-lg">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-semibold">Columns</h2>
-        <button onClick={onClose} className="text-sm text-muted hover:text-fg">
-          Close
+    <aside aria-label="Columns" className="flex h-full w-full flex-col overflow-hidden border-l border-line bg-surface shadow-2xl shadow-black/15">
+      <div className="flex items-center justify-between border-b border-line px-5 py-4">
+        <div>
+          <h2 className="font-semibold">Columns</h2>
+          <p className="mt-0.5 text-xs text-muted">Title, duration, start and notes are built in. Drag to reorder.</p>
+        </div>
+        <button onClick={onClose} aria-label="Close columns" className="flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-3 hover:text-fg">
+          ✕
         </button>
       </div>
-      <p className="mb-3 text-xs text-muted">Title, duration, start and notes are built in. Drag to reorder.</p>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
 
       <DndContext id="rundown-columns" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
         <SortableContext items={columns.map((c) => c.id)} strategy={verticalListSortingStrategy}>
@@ -66,10 +75,11 @@ export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onM
         </SortableContext>
       </DndContext>
       {columns.length === 0 && <p className="text-sm text-muted">No custom columns yet.</p>}
+      </div>
 
       {editable && (
         <form
-          className="mt-4 flex gap-2 border-t border-line pt-4"
+          className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
@@ -77,15 +87,18 @@ export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onM
             setName("");
           }}
         >
-          <Input aria-label="New column name" placeholder="New column" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} className="flex-1" />
-          <Select aria-label="New column type" value={type} onChange={(e) => setType(e.target.value as ColumnType)}>
+          <Input aria-label="New column name" placeholder="New column" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1" />
+          <Select aria-label="New column type" value={type} onChange={(e) => setType(e.target.value as ColumnType)} className="w-36 shrink-0">
             {Object.entries(COLUMN_TYPE_LABELS).map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>
             ))}
           </Select>
-          <Button type="submit">Add</Button>
+          <Button type="submit" className="shrink-0">
+            Add
+          </Button>
+          {TYPE_HINTS[type] && <p className="w-full text-xs text-muted">{TYPE_HINTS[type]}</p>}
         </form>
       )}
     </aside>
@@ -122,7 +135,7 @@ function ColumnRow({
             {...attributes}
             {...listeners}
             aria-label={`Reorder ${column.name}`}
-            className="cursor-grab touch-none px-1 text-faint hover:text-fg"
+            className="shrink-0 cursor-grab touch-none px-1 text-faint hover:text-fg"
           >
             ⠿
           </button>
@@ -145,7 +158,7 @@ function ColumnRow({
           value={column.type}
           disabled={!editable}
           onChange={(e) => onPatch(column.id, { type: e.target.value as ColumnType })}
-          className="py-1"
+          className="w-32 shrink-0 py-1"
         >
           {Object.entries(COLUMN_TYPE_LABELS).map(([v, l]) => (
             <option key={v} value={v}>
@@ -153,7 +166,7 @@ function ColumnRow({
             </option>
           ))}
         </Select>
-        <label className="flex items-center gap-1 text-xs text-muted">
+        <label className="flex shrink-0 items-center gap-1 text-xs text-muted">
           <input
             type="checkbox"
             checked={!column.hidden}
@@ -166,7 +179,7 @@ function ColumnRow({
           <button
             onClick={() => onDelete(column)}
             aria-label={`Delete ${column.name}`}
-            className="px-1 text-faint hover:text-live"
+            className="shrink-0 px-1 text-faint hover:text-live"
           >
             ✕
           </button>

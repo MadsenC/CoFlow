@@ -39,7 +39,7 @@ import { ColumnManager } from "./column-manager";
 import { CommandPalette, type Command } from "./command-palette";
 import { exportCsv, exportWord, type ExportInput } from "./export";
 import { verticalOnly } from "./dnd";
-import { CardGap, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
+import { CardGap, ContextMenu, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
 import {
   cellsOf,
   editorReducer,
@@ -150,6 +150,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   const [query, setQuery] = useState("");
   // Bumped whenever the archive changes, so the Archived list reloads when opened.
   const [archiveVersion, setArchiveVersion] = useState(0);
+  // Right-click menu position and the row it opened on.
+  const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Cell to focus once a newly inserted row has rendered.
   const pendingFocus = useRef<{ row: number; col: string } | null>(null);
@@ -304,6 +306,13 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   function patchItem(item: EditorItem, patch: ItemPatch) {
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, item[k as keyof ItemPatch] ?? null])) as ItemPatch;
     commit({ type: "item/patch", id: item.id, patch }, { type: "item/patch", id: item.id, patch: before }, () => actions.updateItem(item.id, patch));
+  }
+
+  function openContextMenu(id: string, x: number, y: number) {
+    // Right-clicking outside the selection selects just that row, like a file manager.
+    if (!selectionSet.has(id)) setSelection([id]);
+    anchorId.current = id;
+    setContextMenu({ id, x, y });
   }
 
   /** Find & replace across titles, notes and text columns (case-insensitive). Returns how many were replaced. */
@@ -789,6 +798,23 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
       <CommandPalette commands={commands} />
+      {contextMenu &&
+        (() => {
+          const index = items.findIndex((i) => i.id === contextMenu.id);
+          const item = items[index];
+          if (!item) return null;
+          const many = selection.length > 1 && selectionSet.has(item.id);
+          const done = () => setContextMenu(null);
+          return (
+            <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={done}>
+              {many ? (
+                <MultiActionsMenu items={selectedItems} actions={multi} onDone={done} />
+              ) : (
+                <RowActionsMenu item={item} canFix={timings[index]?.plannedStart != null && !(item.kind === "header" && item.title_row)} actions={rowActions(item, index)} onDone={done} />
+              )}
+            </ContextMenu>
+          );
+        })()}
       {/* Top bar */}
       <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-bg px-4">
         <Link
@@ -942,8 +968,10 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
       </div>
 
       {showColumns && (
-        <div className="fixed top-32 right-4 z-40 animate-pop-in">
-          <ColumnManager columns={columns} editable={editable} onAdd={addColumn} onPatch={patchColumn} onDelete={deleteColumn} onMove={moveColumn} onClose={() => setShowColumns(false)} />
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/10 animate-fade-in" onMouseDown={(e) => e.target === e.currentTarget && setShowColumns(false)}>
+          <div className="h-full w-full max-w-[26rem] animate-slide-in-right">
+            <ColumnManager columns={columns} editable={editable} onAdd={addColumn} onPatch={patchColumn} onDelete={deleteColumn} onMove={moveColumn} onClose={() => setShowColumns(false)} />
+          </div>
         </div>
       )}
 
@@ -1018,11 +1046,11 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                     const next = k < shown.length - 1 ? items[shown[k + 1]!]! : null;
                     const cardTop = !prev || item.kind === "header" || Boolean(prev.title_row);
                     const cardBottom = !next || next.kind === "header" || Boolean(item.title_row);
-                    const gap = item.kind === "item" && !item.floated && item.hard_start != null ? timings[index]?.gapSeconds : null;
+                    const gap = !(item.kind === "header" && item.title_row) && !item.floated && item.hard_start != null ? timings[index]?.gapSeconds : null;
                     return (
                       <Fragment key={item.id}>
-                      {cardTop && k > 0 && <CardGap colSpan={colSpan} />}
-                      {gap != null && gap !== 0 && !cardTop && <GapRow seconds={gap} colSpan={colSpan} />}
+                      {cardTop && k > 0 && (gap == null || gap === 0) && <CardGap colSpan={colSpan} />}
+                      {gap != null && gap !== 0 && <GapRow seconds={gap} colSpan={colSpan} between={cardTop} />}
                       <Row
                         item={item}
                         index={index}
@@ -1032,6 +1060,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                         columns={visibleColumns}
                         editable={editable}
                         timeZone={timeZone}
+                        rundownStart={start}
                         isLive={item.id === liveNow?.current_item_id}
                         selected={selectionSet.has(item.id)}
                         fresh={fresh.has(item.id)}
@@ -1046,6 +1075,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                         onPrivateNote={(body) => savePrivateNote(item, body)}
                         onToggleCollapse={() => toggleCollapse(item.id)}
                         onSelect={(mods) => selectRow(item.id, mods)}
+                        onContextMenu={editable ? (x, y) => openContextMenu(item.id, x, y) : undefined}
                         patchItem={patchItem}
                         setCell={setCell}
                         actions={rowActions(item, index)}
