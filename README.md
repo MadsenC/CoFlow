@@ -28,4 +28,5 @@ CI runs the same on every pull request.
 ## Docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): data model, access rules, real-time, and where code goes
+- [docs/DEPLOY.md](docs/DEPLOY.md): putting it live on Supabase and Vercel
 - [CONTRIBUTING.md](CONTRIBUTING.md): workflow and conventions, including how parallel workstreams split the code

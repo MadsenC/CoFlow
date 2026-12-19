@@ -9,7 +9,8 @@ export async function sendMagicLink(formData: FormData) {
   const next = String(formData.get("next") ?? "/app");
   if (!email) redirect("/login?error=Enter+your+email");
 
-  const origin = process.env.NEXT_PUBLIC_SITE_URL ?? (await headers()).get("origin") ?? "";
+  // Send the link back to the host the person is using, so the session cookie lands there.
+  const origin = (await headers()).get("origin") ?? process.env.NEXT_PUBLIC_SITE_URL ?? "";
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithOtp({
     email,
