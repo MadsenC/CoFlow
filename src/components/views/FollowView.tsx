@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { RichText } from "@/components/RichText";
 import { cellOf, cellText, formatClockTime, overUnderLabel } from "@/lib/show-views";
 import { formatDuration } from "@/lib/timing";
 import { deriveShow } from "./derive";
@@ -82,6 +83,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
           </thead>
           <tbody>
             {data.items.map((item, idx) => {
+              if ((item as { hidden?: boolean }).hidden) return null; // hidden rows stay out of show views
               const timing = show.timings[idx];
               const isCurrent = idx === show.currentIndex;
               const isNext = idx === show.nextIndex;
@@ -90,7 +92,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                 return (
                   <tr key={item.id} ref={isCurrent ? currentRow : undefined} className="border-b border-line bg-surface-2">
                     <td colSpan={3 + data.columns.length} className="px-4 py-1.5 text-xs font-semibold tracking-wide text-muted uppercase">
-                      {item.title}
+                      <RichText value={item.title} />
                     </td>
                   </tr>
                 );
@@ -110,14 +112,14 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                     )}
                   </td>
                   <td className="px-2 py-2">
-                    <div className="font-medium">{item.title}</div>
-                    {item.notes && <div className="mt-0.5 text-xs whitespace-pre-line text-muted">{item.notes}</div>}
+                    <div className="font-medium"><RichText value={item.title} /></div>
+                    {item.notes && <div className="mt-0.5 text-xs whitespace-pre-line text-muted"><RichText value={item.notes} /></div>}
                   </td>
                   <td className="px-2 py-2 text-right font-mono tabular-nums">
                     {isCurrent ? <span className="rounded bg-surface-3 px-1.5 py-0.5"><Countdown remaining={show.remaining} /></span> : formatDuration(item.duration_seconds)}
                   </td>
                   {data.columns.map((c) => (
-                    <td key={c.id} className="px-2 py-2 whitespace-pre-line">{cellText(cellOf(item.cells, c.id))}</td>
+                    <td key={c.id} className="px-2 py-2 whitespace-pre-line"><RichText value={cellText(cellOf(item.cells, c.id))} /></td>
                   ))}
                 </tr>
               );

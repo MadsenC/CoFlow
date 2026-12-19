@@ -4,24 +4,21 @@
 // durations, planned (and, when live, projected) start times, total runtime and over/under.
 // Every change is applied locally first, saved as a single-row write, and rolled back on error.
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import * as actions from "@/app/r/[rundownId]/actions";
 import type { ActionResult } from "@/app/r/[rundownId]/actions";
 import { LiveNav } from "@/components/live/LiveNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { Button, buttonStyles } from "@/components/ui";
-import type { ColumnType, Json, RowColor } from "@/lib/database.types";
+import { buttonStyles } from "@/components/ui";
+import type { ColumnType, Json } from "@/lib/database.types";
 import { positionBetween } from "@/lib/ordering";
 import {
   computeTimings,
-  withClockTime,
   formatClock,
   formatDuration,
   liveOverUnderSeconds,
-  parseDuration,
   plannedEnd,
   plannedOverUnderSeconds,
   segmentDurations,
@@ -31,12 +28,14 @@ import {
   type ItemTiming,
   type LiveState,
 } from "@/lib/timing";
-import { SelectCell, TextCell, focusCell } from "./cells";
+import { TEXT_COLOR_HEX } from "@/components/RichText";
+import { TEXT_COLORS, plainText, type Format, type TextColor } from "@/lib/rich-text";
+import { activeRichCell, focusCell, formatTextarea } from "./cells";
 import { ColumnManager } from "./column-manager";
 import { verticalOnly } from "./dnd";
+import { CardGap, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
 import {
   cellsOf,
-  dropdownOptions,
   editorReducer,
   positionAfterIndex,
   positionForMove,
@@ -54,19 +53,23 @@ type Props = {
   live: LiveState | null;
   projectHref: string;
   projectName: string;
+  /** Rundowns in the same event, for the switcher. */
+  siblings: { id: string; name: string }[];
   timeZone: string;
   editable: boolean;
 };
 
 type Undo = { label: string; run: () => void };
+type PersonalView = { hiddenColumns: string[]; hideHiddenRows: boolean };
 
-// Pages other workstreams add under /r/[id]: show views, show calling and sharing.
 const VIEW_LINKS = [
   ["follow", "Follow", "Read-only rundown that tracks the live cue"],
   ["timer", "Speaker timer", "Big countdown for talent"],
   ["display", "Display", "Now and next for confidence monitors"],
   ["print", "Print / PDF", "Paper copy of the rundown"],
 ] as const;
+
+const COLUMN_ICONS: Partial<Record<ColumnType, string>> = { text: "≡", number: "#", dropdown: "▾", time: "◷" };
 
 /** Current time, ticking every second while `active`. 0 until mounted (avoids hydration drift). */
 function useNow(active: boolean) {
@@ -84,6 +87,33 @@ function useNow(active: boolean) {
   return now;
 }
 
+/** A per-browser value in localStorage, read after mount so server and client render the same first. */
+function useStored<T>(key: string, fallback: T): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(fallback);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (raw) setValue({ ...fallback, ...JSON.parse(raw) });
+    } catch {
+      // Ignore unreadable saved views.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const set = useCallback(
+    (next: T) => {
+      setValue(next);
+      try {
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // Private mode or full storage: keep it for this visit only.
+      }
+    },
+    [key],
+  );
+  return [value, set];
+}
+
 function signed(seconds: number) {
   return seconds > 0 ? `+${formatDuration(seconds)}` : formatDuration(seconds);
 }
@@ -92,28 +122,105 @@ function overUnderClass(seconds: number) {
   return seconds > 0 ? "text-live" : seconds < 0 ? "text-ok" : "text-fg";
 }
 
-export function RundownEditor({ initial, live, projectHref, projectName, timeZone, editable }: Props) {
+const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+export function RundownEditor({ initial, live, projectHref, projectName, siblings, timeZone, editable }: Props) {
   const [state, dispatch] = useReducer(editorReducer, initial, (s) => editorReducer(s, { type: "reset", state: s }));
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [showColumns, setShowColumns] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [clip, setClip] = useState<EditorItem | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   // Cell to focus once a newly inserted row has rendered.
   const pendingFocus = useRef<{ row: number; col: string } | null>(null);
   const now = useNow(live != null);
 
   const { rundown, items, columns } = state;
-  const visibleColumns = columns.filter((c) => !c.hidden);
+  const [view, setView] = useStored<PersonalView>(`coflow:view:${rundown.id}`, { hiddenColumns: [], hideHiddenRows: false });
+  const [collapsedList, setCollapsedList] = useStored<string[]>(`coflow:collapsed:${rundown.id}`, []);
+  const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
+  const [outlineOpen, setOutlineOpen] = useStored<boolean>("coflow:outline", true);
+
+  const visibleColumns = columns.filter((c) => !c.hidden && !view.hiddenColumns.includes(c.id));
   const start = rundown.scheduled_start ? Date.parse(rundown.scheduled_start) : null;
   const target = rundown.target_end ? Date.parse(rundown.target_end) : null;
   const liveNow = live && now > 0 ? live : null;
 
   const timings = useMemo(() => computeTimings(items, start, liveNow, now), [items, start, liveNow, now]);
   const segments = useMemo(() => segmentDurations(items), [items]);
+  const numbers = useMemo(() => rowNumbers(items), [items]);
   const total = totalDurationSeconds(items);
   const end = plannedEnd(items, start);
   const overUnder = plannedOverUnderSeconds(items, start, target);
   const liveOverUnder = liveNow ? liveOverUnderSeconds(items, liveNow, now) : null;
-  const overUnderValue = liveOverUnder ?? overUnder;
+
+  // Rows to draw: skip rows under a collapsed segment, and hidden rows if the person chose to.
+  // While searching, show matching rows (and the segments they sit in) even inside collapsed segments.
+  const q = query.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const out: number[] = [];
+    if (q) {
+      let header: number | null = null;
+      items.forEach((item, index) => {
+        if (item.kind === "header") header = index;
+        if (item.hidden && view.hideHiddenRows) return;
+        if (!rowText(item).includes(q)) return;
+        if (item.kind === "item" && header != null && !out.includes(header)) out.push(header);
+        out.push(index);
+      });
+      return out;
+    }
+    let inCollapsed = false;
+    items.forEach((item, index) => {
+      if (item.kind === "header") inCollapsed = collapsed.has(item.id) && !item.title_row;
+      else if (inCollapsed) return;
+      if (item.hidden && view.hideHiddenRows) return;
+      out.push(index);
+    });
+    return out;
+  }, [items, collapsed, view.hideHiddenRows, q]);
+  // Per row: its segment's color, the longest item there (for the length bars) and, on segments, how many rows sit inside.
+  const groups = useMemo(() => {
+    const color: string[] = [];
+    const share: (number | null)[] = [];
+    const children = new Map<string, string[]>();
+    let start = 0;
+    const flush = (endExclusive: number) => {
+      const head = items[start];
+      const seg = head?.kind === "header" && !head.title_row ? head : null;
+      const hex = seg?.color ? ROW_COLORS[seg.color].hex : "var(--faint)";
+      let max = 0;
+      for (let i = start; i < endExclusive; i++) if (items[i]!.kind === "item" && !items[i]!.floated) max = Math.max(max, items[i]!.duration_seconds);
+      for (let i = start; i < endExclusive; i++) {
+        const it = items[i]!;
+        color[i] = hex;
+        share[i] = it.kind === "item" && !it.floated && max > 0 ? it.duration_seconds / max : null;
+      }
+      if (seg) children.set(seg.id, items.slice(start + 1, endExclusive).map((x) => x.id));
+    };
+    items.forEach((item, i) => {
+      if (item.kind === "header" && i > start) {
+        flush(i);
+        start = i;
+      } else if (item.kind === "header") start = i;
+      if (item.kind === "header" && item.title_row) {
+        flush(i + 1);
+        start = i + 1;
+      }
+    });
+    flush(items.length);
+    return { color, share, children };
+  }, [items]);
+  const segmentIds = useMemo(() => items.filter((i) => i.kind === "header" && !i.title_row).map((i) => i.id), [items]);
+  const allCollapsed = segmentIds.length > 0 && segmentIds.every((id) => collapsed.has(id));
+
+  const matchCount = q ? shown.filter((i) => rowText(items[i]!).includes(q)).length : 0;
+
+  const selectedIndex = selectedId ? items.findIndex((i) => i.id === selectedId) : -1;
+  const selected = selectedIndex >= 0 ? items[selectedIndex]! : null;
 
   useEffect(() => {
     const target = pendingFocus.current;
@@ -131,6 +238,15 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
     }
   }, []);
 
+  function markFresh(id: string) {
+    setFresh((s) => new Set(s).add(id));
+    setTimeout(() => setFresh((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    }), 700);
+  }
+
   // --- Rundown -------------------------------------------------------------------------
   function patchRundownTime(field: "scheduled_start" | "target_end", local: string) {
     const ms = local ? zonedInputToUtc(local, timeZone) : null;
@@ -146,39 +262,28 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
 
   // --- Items ---------------------------------------------------------------------------
   function patchItem(item: EditorItem, patch: ItemPatch) {
-    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, item[k as keyof ItemPatch]])) as ItemPatch;
-    commit({ type: "item/patch", id: item.id, patch }, { type: "item/patch", id: item.id, patch: before }, () =>
-      actions.updateItem(item.id, patch),
-    );
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, item[k as keyof ItemPatch] ?? null])) as ItemPatch;
+    commit({ type: "item/patch", id: item.id, patch }, { type: "item/patch", id: item.id, patch: before }, () => actions.updateItem(item.id, patch));
   }
 
   function setCell(item: EditorItem, columnId: string, value: Json | null) {
     const before = cellsOf(item)[columnId] ?? null;
-    commit(
-      { type: "item/cell", id: item.id, columnId, value },
-      { type: "item/cell", id: item.id, columnId, value: before },
-      () => actions.setCell(item.id, columnId, value),
+    commit({ type: "item/cell", id: item.id, columnId, value }, { type: "item/cell", id: item.id, columnId, value: before }, () =>
+      actions.setCell(item.id, columnId, value),
     );
   }
 
-  function insertItem(afterIndex: number, kind: "item" | "header") {
+  function addItem(afterIndex: number, fields: Partial<EditorItem> & Pick<EditorItem, "kind">, focus = true) {
     const item: EditorItem = {
-      id: crypto.randomUUID(),
-      position: positionAfterIndex(items, afterIndex),
-      kind,
       title: "",
       duration_seconds: 0,
       notes: "",
       cells: {},
+      ...fields,
+      id: crypto.randomUUID(),
+      position: positionAfterIndex(items, afterIndex),
+      locked: false,
     };
-    commit({ type: "item/upsert", item }, { type: "item/delete", id: item.id }, () =>
-      actions.insertItem(rundown.id, { id: item.id, position: item.position, kind }),
-    );
-    pendingFocus.current = { row: afterIndex + 1, col: "title" };
-  }
-
-  function duplicateItem(source: EditorItem, index: number) {
-    const item: EditorItem = { ...source, id: crypto.randomUUID(), position: positionAfterIndex(items, index), hard_start: null };
     commit({ type: "item/upsert", item }, { type: "item/delete", id: item.id }, () =>
       actions.insertItem(rundown.id, {
         id: item.id,
@@ -189,22 +294,117 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
         notes: item.notes,
         cells: item.cells,
         color: item.color ?? null,
+        hard_start: item.hard_start ?? null,
+        title_row: item.title_row ?? false,
+        floated: item.floated ?? false,
+        hidden: item.hidden ?? false,
       }),
     );
+    markFresh(item.id);
+    setSelectedId(item.id);
+    if (focus) pendingFocus.current = { row: afterIndex + 1, col: "title" };
+    return item;
   }
 
-  function deleteItem(item: EditorItem) {
+  function insertItem(afterIndex: number, kind: "item" | "header", titleRow = false) {
+    // A new segment under a collapsed one would vanish; open it first.
+    addItem(afterIndex, { kind, title_row: titleRow });
+  }
+
+  function copyItem(item: EditorItem) {
+    setClip(item);
+    void navigator.clipboard?.writeText([item.title, formatDuration(item.duration_seconds), item.notes].filter(Boolean).join("\t")).catch(() => {});
+  }
+
+  function deleteItem(item: EditorItem, verb = "Deleted") {
+    if (item.locked) return;
     commit({ type: "item/delete", id: item.id }, { type: "item/upsert", item }, () => actions.deleteItem(item.id));
+    if (selectedId === item.id) setSelectedId(null);
     setUndo({
-      label: `Deleted “${item.title || (item.kind === "header" ? "segment" : "row")}”.`,
+      label: `${verb} “${item.title || (item.kind === "header" ? "segment" : "row")}”.`,
       run: () => commit({ type: "item/upsert", item }, { type: "item/delete", id: item.id }, () => actions.insertItem(rundown.id, item)),
     });
   }
 
   function moveItem(from: number, to: number) {
     const position = positionForMove(items, from, to);
-    if (position) patchItem(items[from], { position });
+    if (position) patchItem(items[from]!, { position });
   }
+
+  function rowActions(item: EditorItem, index: number): RowActions {
+    return {
+      insert: (where, kind, titleRow) => insertItem(where === "above" ? index - 1 : index, kind, titleRow),
+      duplicate: () => addItem(index, { ...item, hard_start: null }, false),
+      copy: () => copyItem(item),
+      cut: () => {
+        copyItem(item);
+        deleteItem(item, "Cut");
+      },
+      paste: clip ? () => addItem(index, { ...clip, hard_start: null }, false) : null,
+      patch: (patch) => {
+        if (patch.hard_start === "fix") {
+          const planned = timings[index]?.plannedStart;
+          if (planned == null) return;
+          patch = { ...patch, hard_start: new Date(planned).toISOString() };
+        }
+        patchItem(item, patch);
+      },
+      remove: () => deleteItem(item),
+    };
+  }
+
+  // --- Keyboard: act on the selected row when nobody is typing in a cell -----------------
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  const onEditorKey = (e: KeyboardEvent) => {
+    if (!isTyping(e.target) && e.key === "/" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      searchRef.current?.focus();
+      return;
+    }
+    if (isTyping(e.target) || !selected) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const shownPos = shown.indexOf(selectedIndex);
+    const act = rowActions(selected, selectedIndex);
+    const handled = () => e.preventDefault();
+    if (e.key === "Escape") return setSelectedId(null);
+    if (!mod && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      const nextPos = shownPos + (e.key === "ArrowDown" ? 1 : -1);
+      const next = shown[nextPos];
+      if (next != null) {
+        handled();
+        setSelectedId(items[next]!.id);
+        document.querySelector(`[data-row="${items[next]!.id}"]`)?.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+    if (!mod && e.key === "Enter") {
+      handled();
+      focusCell(selectedIndex, "title");
+      return;
+    }
+    if (!editable) {
+      if (mod && e.key.toLowerCase() === "c") act.copy();
+      return;
+    }
+    if (!mod && (e.key === "Backspace" || e.key === "Delete")) return (handled(), act.remove());
+    if (!mod) return;
+    const k = e.key.toLowerCase();
+    if (e.shiftKey && e.key === "ArrowUp") return (handled(), act.insert("above", "item"));
+    if (e.shiftKey && e.key === "ArrowDown") return (handled(), act.insert("below", "item"));
+    if (e.shiftKey && k === "l") return (handled(), act.patch({ locked: !selected.locked }));
+    if (k === "c") return (handled(), act.copy());
+    if (k === "x" && !selected.locked) return (handled(), act.cut());
+    if (k === "v" && act.paste) return (handled(), act.paste());
+    if (k === "d") return (handled(), act.duplicate());
+  };
+  useEffect(() => {
+    keyHandler.current = onEditorKey;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // --- Columns -------------------------------------------------------------------------
   function addColumn(name: string, type: ColumnType) {
@@ -213,7 +413,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
       name,
       type,
       options: [],
-      width: 160,
+      width: 180,
       hidden: false,
       position: positionBetween(columns.at(-1)?.position ?? null, null),
     };
@@ -233,14 +433,13 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
     commit({ type: "column/delete", id: column.id }, { type: "column/upsert", column }, () => actions.deleteColumn(column.id));
     setUndo({
       label: `Deleted column “${column.name}”.`,
-      run: () =>
-        commit({ type: "column/upsert", column }, { type: "column/delete", id: column.id }, () => actions.insertColumn(rundown.id, column)),
+      run: () => commit({ type: "column/upsert", column }, { type: "column/delete", id: column.id }, () => actions.insertColumn(rundown.id, column)),
     });
   }
 
   function moveColumn(from: number, to: number) {
     const position = positionForMove(columns, from, to);
-    if (position) patchColumn(columns[from].id, { position });
+    if (position) patchColumn(columns[from]!.id, { position });
   }
 
   // --- Drag and drop -------------------------------------------------------------------
@@ -256,43 +455,69 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
     );
   }
 
-  const rowProps = { visibleColumns, editable, timeZone, liveItemId: liveNow?.current_item_id ?? null, segments, patchItem, setCell, insertItem, deleteItem, duplicateItem };
-  const numbers = rowNumbers(items);
+  function toggleCollapse(id: string) {
+    if (collapsed.has(id)) {
+      setCollapsedList(collapsedList.filter((x) => x !== id));
+      (groups.children.get(id) ?? []).forEach(markFresh);
+    } else setCollapsedList([...collapsedList, id]);
+  }
+
+  function setAllCollapsed(close: boolean) {
+    setCollapsedList(close ? segmentIds : []);
+  }
+
+  /** Scroll a segment into view from the outline, opening it if it was collapsed. */
+  function jumpTo(id: string) {
+    if (collapsed.has(id)) toggleCollapse(id);
+    setSelectedId(id);
+    requestAnimationFrame(() => document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  const colSpan = visibleColumns.length + 6;
+
+  const headerCell = "bg-surface px-2 pt-2 pb-2.5 text-left text-xs font-medium whitespace-nowrap text-muted";
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
-      <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-surface px-4">
-        <Link href={projectHref} aria-label={`Back to ${projectName}`} className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-strong text-muted hover:border-accent hover:text-accent">
+    <div className="flex h-dvh flex-col overflow-hidden bg-surface">
+      {/* Top bar */}
+      <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-bg px-4">
+        <Link
+          href={projectHref}
+          aria-label={`Back to ${projectName}`}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-strong text-muted transition hover:-translate-x-0.5 hover:border-fg hover:text-fg"
+        >
           ←
         </Link>
         <div className="min-w-0 flex-1">
           <Link href={projectHref} className="block truncate text-xs text-muted hover:text-fg">
             {projectName}
           </Link>
-          <input
-            key={rundown.name}
-            aria-label="Rundown name"
-            defaultValue={rundown.name}
-            disabled={!editable}
-            maxLength={200}
-            onBlur={(e) => {
-              const name = e.target.value.trim();
-              if (!name) e.target.value = rundown.name;
-              else if (name !== rundown.name)
-                commit(
-                  { type: "rundown/patch", patch: { name } },
-                  { type: "rundown/patch", patch: { name: rundown.name } },
-                  () => actions.updateRundown(rundown.id, { name }),
-                );
-            }}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            className="-ml-1 w-full max-w-xl truncate rounded bg-transparent px-1 font-semibold text-fg outline-none focus:ring-2 focus:ring-accent/40"
-          />
+          <div className="flex min-w-0 items-center gap-1">
+            <input
+              key={rundown.name}
+              aria-label="Rundown name"
+              defaultValue={rundown.name}
+              disabled={!editable}
+              maxLength={200}
+              size={Math.max(8, rundown.name.length)}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (!name) e.target.value = rundown.name;
+                else if (name !== rundown.name)
+                  commit({ type: "rundown/patch", patch: { name } }, { type: "rundown/patch", patch: { name: rundown.name } }, () =>
+                    actions.updateRundown(rundown.id, { name }),
+                  );
+              }}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              className="-ml-1 max-w-md min-w-0 truncate rounded-md bg-transparent px-1 font-semibold text-fg outline-none hover:bg-surface-2 focus:bg-surface-2 focus:shadow-[inset_0_0_0_2px_var(--accent)]"
+            />
+            <RundownSwitcher current={rundown.id} siblings={siblings} />
+          </div>
         </div>
 
-        <dl className="hidden items-center gap-6 lg:flex">
+        <dl className="hidden items-stretch gap-0 lg:flex">
           <HeaderStat label="Planned">
-            <dl className="grid grid-cols-[auto_auto] gap-x-2 font-mono text-[11px] leading-tight tabular-nums">
+            <dl className="grid grid-cols-[auto_auto] gap-x-2.5 font-mono text-[11px] leading-[1.35] tabular-nums">
               <dt className="text-muted">Start</dt>
               <dd>{start == null ? "—" : formatClock(start, timeZone)}</dd>
               <dt className="text-muted">Dur</dt>
@@ -301,10 +526,11 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
               <dd>{end == null ? "—" : formatClock(end, timeZone)}</dd>
             </dl>
           </HeaderStat>
-          <HeaderStat label={liveOverUnder != null ? "Over / under (live)" : "Over / under"} title={overUnder == null ? "Set a scheduled start and target end" : "Planned end minus target end"}>
-            <span className={`font-mono text-lg font-semibold tabular-nums ${overUnderValue == null ? "text-muted" : overUnderClass(overUnderValue)}`}>
-              {overUnderValue == null ? "—" : signed(overUnderValue)}
-            </span>
+          <HeaderStat label="Over / under">
+            <div className="flex items-baseline gap-4">
+              <OverUnder label="Show" value={liveOverUnder} title="How far the live show is running over or under" />
+              <OverUnder label="End" value={overUnder} title={overUnder == null ? "Set a start and target end" : "Planned end minus target end"} />
+            </div>
           </HeaderStat>
           <HeaderStat label="Time of day">
             <TimeOfDay timeZone={timeZone} />
@@ -313,33 +539,32 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
 
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
-          <details className="relative">
-            <summary className={`${buttonStyles.secondary} cursor-pointer list-none`}>Views ▾</summary>
-            <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-xl shadow-black/15">
-              {VIEW_LINKS.map(([path, label, hint]) => (
-                <Link key={path} href={`/r/${rundown.id}/${path}`} className="block rounded-md px-3 py-2 hover:bg-surface-3">
-                  <span className="block text-sm">{label}</span>
-                  <span className="block text-xs text-muted">{hint}</span>
-                </Link>
-              ))}
-            </div>
-          </details>
-          <button type="button" onClick={() => setShowColumns((s) => !s)} aria-expanded={showColumns} className={buttonStyles.secondary}>
-            Columns
-          </button>
+          <ViewsMenu rundownId={rundown.id} />
           <ThemeToggle />
         </div>
       </header>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-bg px-4 py-2 text-sm">
+      {/* Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3 text-sm">
         <TimeField label="Start" value={rundown.scheduled_start} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("scheduled_start", v)} />
         <TimeField label="Target end" value={rundown.target_end} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("target_end", v)} />
         <span className="text-xs text-faint">{timeZone}</span>
+        {editable && <FormatBar />}
+        <SearchBox inputRef={searchRef} value={query} onChange={setQuery} matches={q ? matchCount : null} />
+
+        {selected && (
+          <SelectionPill
+            onClear={() => setSelectedId(null)}
+            menu={(done) => <RowActionsMenu item={selected} canFix={timings[selectedIndex]?.plannedStart != null && selected.kind === "item"} actions={rowActions(selected, selectedIndex)} onDone={done} />}
+            editable={editable}
+          />
+        )}
+
         {(error || undo) && (
-          <div role="status" className="flex items-center gap-2">
-            {error && <span className="rounded-md bg-live/10 px-3 py-1 text-live">{error}</span>}
+          <div role="status" className="flex animate-fade-in items-center gap-2">
+            {error && <span className="rounded-full bg-live/10 px-3 py-1 text-live">{error}</span>}
             {undo && (
-              <span className="rounded-md bg-surface-3 px-3 py-1">
+              <span className="rounded-full bg-surface-3 px-3 py-1">
                 {undo.label}{" "}
                 <button
                   className="font-medium text-accent hover:underline"
@@ -354,108 +579,194 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
             )}
           </div>
         )}
-        {editable && (
-          <div className="ml-auto flex gap-2">
-            <Button type="button" variant="secondary" className="py-1.5" onClick={() => insertItem(items.length - 1, "header")}>
-              + Segment
-            </Button>
-            <Button type="button" className="py-1.5" onClick={() => insertItem(items.length - 1, "item")}>
-              + Item
-            </Button>
-          </div>
-        )}
+
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={outlineOpen}
+            onClick={() => setOutlineOpen(!outlineOpen)}
+            className={`${buttonStyles.secondary} hidden rounded-full lg:inline-flex`}
+            title={outlineOpen ? "Hide the outline" : "Show the outline"}
+          >
+            <SidebarIcon /> Outline
+          </button>
+          {segmentIds.length > 0 && (
+            <button type="button" className={`${buttonStyles.secondary} rounded-full`} onClick={() => setAllCollapsed(!allCollapsed)}>
+              <CollapseIcon open={allCollapsed} /> {allCollapsed ? "Expand all" : "Collapse all"}
+            </button>
+          )}
+          <PersonalViewMenu
+            columns={columns.filter((c) => !c.hidden)}
+            view={view}
+            onChange={setView}
+            onEditColumns={editable ? () => setShowColumns(true) : undefined}
+          />
+          {editable && (
+            <>
+              <button type="button" className={`${buttonStyles.secondary} rounded-full`} onClick={() => insertItem(items.length - 1, "header")}>
+                + Segment
+              </button>
+              <button type="button" className={`${buttonStyles.primary} rounded-full`} onClick={() => insertItem(items.length - 1, "item")}>
+                + Item
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {showColumns && (
-        <div className="fixed top-28 right-4 z-30">
-          <ColumnManager
-            columns={columns}
-            editable={editable}
-            onAdd={addColumn}
-            onPatch={patchColumn}
-            onDelete={deleteColumn}
-            onMove={moveColumn}
-            onClose={() => setShowColumns(false)}
-          />
+        <div className="fixed top-32 right-4 z-40 animate-pop-in">
+          <ColumnManager columns={columns} editable={editable} onAdd={addColumn} onPatch={patchColumn} onDelete={deleteColumn} onMove={moveColumn} onClose={() => setShowColumns(false)} />
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <DndContext id="rundown-rows" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
-          <table className="w-full min-w-max table-fixed border-separate border-spacing-0 text-sm">
-            <colgroup>
-              <col className="w-7" />
-              <col className="w-14" />
-              <col className="w-28" />
-              <col className="w-80" />
-              <col className="w-24" />
-              {visibleColumns.map((c) => (
-                <col key={c.id} style={{ width: c.width }} />
-              ))}
-              <col className="w-64" />
-              <col className="w-24" />
-            </colgroup>
-            <thead className="sticky top-0 z-20 bg-surface text-left text-xs font-medium text-muted">
-              <tr className="[&>th]:border-b [&>th]:border-line-strong [&>th]:px-2 [&>th]:py-2.5">
-                <th />
-                <th />
-                <th>
-                  <ColIcon>◷</ColIcon>Start
-                </th>
-                <th>
-                  <ColIcon>≡</ColIcon>Title
-                </th>
-                <th>
-                  <ColIcon>⏱</ColIcon>Duration
-                </th>
-                {visibleColumns.map((c) => (
-                  <th key={c.id} className="truncate" title={c.name}>
-                    <ColIcon>{COLUMN_ICONS[c.type] ?? "≡"}</ColIcon>
-                    {c.name}
-                  </th>
-                ))}
-                <th>
-                  <ColIcon>✎</ColIcon>Notes
-                </th>
-                <th />
-              </tr>
-            </thead>
-            <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
-              <tbody>
-                {items.map((item, index) => (
-                  <Row key={item.id} item={item} index={index} number={numbers[index]!} timing={timings[index]} {...rowProps} />
-                ))}
-              </tbody>
-            </SortableContext>
-          </table>
-        </DndContext>
-        {items.length === 0 && (
-          <div className="mx-auto mt-16 max-w-md text-center">
-            <h2 className="text-lg font-semibold">An empty rundown</h2>
-            <p className="mt-1 text-sm text-muted">Add a segment for each block of the show, then items inside it. Durations add up and start times fill in automatically.</p>
-          </div>
+      {/* Grid */}
+      <div className="flex min-h-0 flex-1 gap-4 px-4 pt-2">
+        {outlineOpen && items.length > 0 && (
+          <Outline
+            items={items}
+            numbers={numbers}
+            timings={timings}
+            segments={segments}
+            colors={groups.color}
+            collapsed={collapsed}
+            selectedId={selectedId}
+            liveIndex={liveNow ? items.findIndex((i) => i.id === liveNow.current_item_id) : -1}
+            total={total}
+            timeZone={timeZone}
+            onJump={jumpTo}
+            onToggle={toggleCollapse}
+          />
         )}
+        <div className="h-full min-w-0 flex-1 overflow-auto pb-10">
+          <DndContext id="rundown-rows" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
+            <table className="w-full min-w-max table-fixed border-separate border-spacing-0 text-sm">
+              <colgroup>
+                <col className="w-16" />
+                <col className="w-[22rem]" />
+                <col className="w-28" />
+                <col className="w-28" />
+                {visibleColumns.map((c) => (
+                  <col key={c.id} style={{ width: c.width }} />
+                ))}
+                <col className="w-72" />
+                <col className="w-20" />
+              </colgroup>
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th className={`${headerCell} sticky left-0 z-10`} aria-label="Number" />
+                  <th className={`${headerCell} sticky left-16 z-10`}>
+                    <ColIcon>≡</ColIcon>Item
+                  </th>
+                  <th className={headerCell}>
+                    <ColIcon>◷</ColIcon>Start
+                  </th>
+                  <th className={headerCell}>
+                    <ColIcon>⏱</ColIcon>Duration
+                  </th>
+                  {visibleColumns.map((c) => (
+                    <th key={c.id} className={`${headerCell} truncate`} title={c.name}>
+                      <ColIcon>{COLUMN_ICONS[c.type] ?? "≡"}</ColIcon>
+                      {c.name}
+                    </th>
+                  ))}
+                  <th className={headerCell}>
+                    <ColIcon>✎</ColIcon>Notes
+                  </th>
+                  <th className={headerCell} aria-label="Actions" />
+                </tr>
+              </thead>
+              <SortableContext items={shown.map((i) => items[i]!.id)} strategy={verticalListSortingStrategy}>
+                <tbody>
+                  {shown.map((index, k) => {
+                    const item = items[index]!;
+                    const isSegment = item.kind === "header" && !item.title_row;
+                    const prev = k > 0 ? items[shown[k - 1]!]! : null;
+                    const next = k < shown.length - 1 ? items[shown[k + 1]!]! : null;
+                    const cardTop = !prev || item.kind === "header" || Boolean(prev.title_row);
+                    const cardBottom = !next || next.kind === "header" || Boolean(item.title_row);
+                    const gap = item.kind === "item" && !item.floated && item.hard_start != null ? timings[index]?.gapSeconds : null;
+                    return (
+                      <Fragment key={item.id}>
+                      {cardTop && k > 0 && <CardGap colSpan={colSpan} />}
+                      {gap != null && gap !== 0 && !cardTop && <GapRow seconds={gap} colSpan={colSpan} />}
+                      <Row
+                        item={item}
+                        index={index}
+                        number={numbers[index]!}
+                        timing={timings[index]!}
+                        segmentTotal={segments.get(item.id)}
+                        columns={visibleColumns}
+                        editable={editable}
+                        timeZone={timeZone}
+                        isLive={item.id === liveNow?.current_item_id}
+                        selected={item.id === selectedId}
+                        fresh={fresh.has(item.id)}
+                        collapsed={isSegment ? collapsed.has(item.id) : null}
+                        hiddenCount={isSegment ? (groups.children.get(item.id)?.length ?? 0) : 0}
+                        cardTop={cardTop}
+                        cardBottom={cardBottom}
+                        lengthShare={groups.share[index] ?? null}
+                        barColor={groups.color[index] ?? "var(--faint)"}
+                        onToggleCollapse={() => toggleCollapse(item.id)}
+                        onSelect={() => setSelectedId(item.id)}
+                        patchItem={patchItem}
+                        setCell={setCell}
+                        actions={rowActions(item, index)}
+                      />
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </SortableContext>
+            </table>
+          </DndContext>
+          {editable && items.length > 0 && !q && (
+            <button
+              type="button"
+              onClick={() => insertItem(items.length - 1, "item")}
+              className="sticky left-0 flex w-full max-w-[29rem] items-center gap-2 px-6 py-3 text-left text-sm text-muted transition-colors hover:text-fg"
+            >
+              <span className="flex size-5 items-center justify-center rounded-full border border-dashed border-current">+</span>
+              Add a row
+            </button>
+          )}
+          {items.length === 0 && (
+            <div className="mx-auto my-20 max-w-md animate-fade-in text-center">
+              <h2 className="text-lg font-semibold">An empty rundown</h2>
+              <p className="mt-1 text-sm text-muted">Add a title row for the show, a segment for each block, then items inside it. Durations add up and start times fill in automatically.</p>
+              {editable && (
+                <div className="mt-6 flex justify-center gap-2">
+                  <button type="button" className={`${buttonStyles.secondary} rounded-full`} onClick={() => insertItem(-1, "header")}>
+                    + Segment
+                  </button>
+                  <button type="button" className={`${buttonStyles.primary} rounded-full`} onClick={() => insertItem(-1, "item")}>
+                    + Item
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-/** Row labels like Shoflo-style outlines: segments are 1, 2, 3; items inside them 2.1, 2.2. */
-function rowNumbers(items: EditorItem[]): string[] {
-  let segment = 0;
-  let inSegment = 0;
+/** Outline labels like Shoflo: title rows and segments are 1, 2, 3; items inside them 2.1, 2.2. */
+export function rowNumbers(items: Pick<EditorItem, "kind">[]): string[] {
+  let top = 0;
+  let inTop = 0;
   return items.map((item) => {
     if (item.kind === "header") {
-      segment += 1;
-      inSegment = 0;
-      return String(segment);
+      top += 1;
+      inTop = 0;
+      return String(top);
     }
-    inSegment += 1;
-    return segment ? `${segment}.${inSegment}` : String(inSegment);
+    inTop += 1;
+    return top ? `${top}.${inTop}` : String(inTop);
   });
 }
-
-const COLUMN_ICONS: Partial<Record<ColumnType, string>> = { text: "≡", number: "#", dropdown: "▾", time: "◷" };
 
 function ColIcon({ children }: { children: string }) {
   return (
@@ -465,33 +776,30 @@ function ColIcon({ children }: { children: string }) {
   );
 }
 
-function HeaderStat({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+function HeaderStat({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div title={title} className="border-l border-line pl-4 first:border-l-0">
+    <div className="flex flex-col justify-center border-l border-line px-4 first:border-l-0">
       <dt className="text-[10px] font-semibold tracking-widest text-faint uppercase">{label}</dt>
       <dd className="mt-0.5">{children}</dd>
     </div>
   );
 }
 
-function TimeOfDay({ timeZone }: { timeZone: string }) {
-  const now = useNow(true);
-  return <span className="font-mono text-lg font-semibold tabular-nums">{now ? new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(now) : "--:--:--"}</span>;
+function OverUnder({ label, value, title }: { label: string; value: number | null; title: string }) {
+  return (
+    <span title={title} className="flex items-baseline gap-1.5">
+      <span className="text-[11px] text-muted">{label}</span>
+      <span className={`font-mono text-base font-semibold tabular-nums ${value == null ? "text-faint" : overUnderClass(value)}`}>{value == null ? "—" : signed(value)}</span>
+    </span>
+  );
 }
 
-function TimeField({
-  label,
-  value,
-  timeZone,
-  disabled,
-  onCommit,
-}: {
-  label: string;
-  value: string | null;
-  timeZone: string;
-  disabled: boolean;
-  onCommit: (local: string) => void;
-}) {
+function TimeOfDay({ timeZone }: { timeZone: string }) {
+  const now = useNow(true);
+  return <span className="font-mono text-lg font-semibold tabular-nums">{now ? formatClock(now, timeZone) : "--:--:--"}</span>;
+}
+
+function TimeField({ label, value, timeZone, disabled, onCommit }: { label: string; value: string | null; timeZone: string; disabled: boolean; onCommit: (local: string) => void }) {
   const local = value ? utcToZonedInput(Date.parse(value), timeZone) : "";
   return (
     <label className="flex items-center gap-2">
@@ -502,346 +810,378 @@ function TimeField({
         defaultValue={local}
         disabled={disabled}
         onBlur={(e) => e.target.value !== local && onCommit(e.target.value)}
-        className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+        className="rounded-full border border-line bg-bg px-3 py-1 font-mono text-xs text-fg transition focus:border-accent focus:outline-none"
       />
     </label>
   );
 }
 
-type RowProps = {
-  item: EditorItem;
-  index: number;
-  number: string;
-  timing: ItemTiming;
-  visibleColumns: EditorColumn[];
-  editable: boolean;
-  timeZone: string;
-  liveItemId: string | null;
-  segments: Map<string, number>;
-  patchItem: (item: EditorItem, patch: ItemPatch) => void;
-  setCell: (item: EditorItem, columnId: string, value: Json | null) => void;
-  insertItem: (afterIndex: number, kind: "item" | "header") => void;
-  deleteItem: (item: EditorItem) => void;
-  duplicateItem: (item: EditorItem, index: number) => void;
-};
-
-function Row({ item, index, number, timing, visibleColumns, editable, timeZone, liveItemId, segments, patchItem, setCell, insertItem, deleteItem, duplicateItem }: RowProps) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !editable });
-  const isHeader = item.kind === "header";
-  const isLive = item.id === liveItemId;
-  const label = item.title || (isHeader ? "segment" : `row ${index + 1}`);
-  const cells = cellsOf(item);
-  const showProjected = timing.projectedStart != null && timing.plannedStart != null && Math.abs(timing.projectedStart - timing.plannedStart) >= 1000;
-  const color = item.color ? ROW_COLOR_STYLES[item.color] : null;
-  const isHard = !isHeader && item.hard_start != null;
-  const rowTone = isLive
-    ? "align-top bg-live/10 [&>td]:border-live/30"
-    : isHeader
-      ? `align-middle ${color ? color.header : "bg-surface-3"} [&>td]:border-line-strong`
-      : `align-top ${color ? color.item : "bg-bg hover:bg-surface"} [&>td]:border-line`;
-
+function RundownSwitcher({ current, siblings }: { current: string; siblings: { id: string; name: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  if (siblings.length < 2) return null;
   return (
-    <tr
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`group [&>td]:border-b ${rowTone} ${isDragging ? "relative z-10 shadow-xl shadow-black/20" : ""}`}
-    >
-      <td className="px-1 py-1.5 text-center">
-        {editable && (
-          <button
-            ref={setActivatorNodeRef}
-            {...attributes}
-            {...listeners}
-            aria-label={`Move ${label}`}
-            className="cursor-grab touch-none text-transparent group-hover:text-faint hover:!text-accent"
-          >
-            ⠿
-          </button>
-        )}
-      </td>
-      <td className={`relative px-2 font-semibold tabular-nums ${isHeader ? "py-2.5 text-base" : "py-1.5 text-sm opacity-70"}`}>
-        {isLive && <span className="absolute inset-y-0 left-0 w-1 bg-live" aria-hidden />}
-        {number}
-      </td>
-      <td className={`px-2 font-mono text-xs tabular-nums ${isHeader ? "py-3 opacity-80" : "py-2"}`}>
-        {isHard ? (
-          <div className="-mx-2 -my-1.5 flex items-start">
-            <span className="mt-1.5 ml-1 text-[10px] text-accent" title="Fixed start time" aria-hidden>
-              ⊤
-            </span>
-            <TextCell
-              value={formatClock(Date.parse(item.hard_start!), timeZone)}
-              row={index}
-              col="start"
-              label={`Fixed start time of ${label}`}
-              disabled={!editable}
-              className="pl-1 font-semibold"
-              onCommit={(text) => {
-                const ms = withClockTime(Date.parse(item.hard_start!), text, timeZone);
-                if (ms == null) return false;
-                const iso = new Date(ms).toISOString();
-                if (iso !== new Date(item.hard_start!).toISOString()) patchItem(item, { hard_start: iso });
-              }}
-            />
-          </div>
-        ) : timing.plannedStart == null ? (
-          <span className="opacity-60" title="Offset from show start">
-            +{formatDuration(timing.offsetSeconds)}
-          </span>
-        ) : (
-          formatClock(timing.plannedStart, timeZone)
-        )}
-        {isHard && timing.gapSeconds != null && timing.gapSeconds !== 0 && (
-          <div className={timing.gapSeconds < 0 ? "text-live" : "opacity-60"} title={timing.gapSeconds < 0 ? "The rows before run into this fixed start" : "Open time before this fixed start"}>
-            {timing.gapSeconds < 0 ? `${formatDuration(-timing.gapSeconds)} over` : `${formatDuration(timing.gapSeconds)} gap`}
-          </div>
-        )}
-        {isHeader && timing.plannedStart != null && (
-          <div className="opacity-60">→ {formatClock(timing.plannedStart + (segments.get(item.id) ?? 0) * 1000, timeZone)}</div>
-        )}
-        {showProjected && (
-          <div className={timing.projectedStart! > timing.plannedStart! ? "text-live" : "text-ok"} title="Projected start">
-            {formatClock(timing.projectedStart!, timeZone)}
-          </div>
-        )}
-      </td>
-      <td>
-        <TextCell
-          value={item.title}
-          row={index}
-          col="title"
-          label={`Title of ${label}`}
-          placeholder={isHeader ? "Segment" : "Untitled"}
-          disabled={!editable}
-          className={isHeader ? "text-base font-bold tracking-wide uppercase" : ""}
-          onCommit={(title) => patchItem(item, { title })}
-        />
-      </td>
-      <td className="font-mono tabular-nums">
-        {isHeader ? (
-          <span className="m-1.5 inline-flex flex-col rounded-md bg-black/10 px-2 py-0.5 text-center dark:bg-black/30" title="Segment total">
-            <span className="text-[9px] font-semibold tracking-widest uppercase opacity-70">Total</span>
-            <span className="text-xs font-semibold">{formatDuration(segments.get(item.id) ?? 0)}</span>
-          </span>
-        ) : (
-          <TextCell
-            value={formatDuration(item.duration_seconds)}
-            row={index}
-            col="duration"
-            label={`Duration of ${label}`}
-            disabled={!editable}
-            onCommit={(text) => {
-              const seconds = parseDuration(text);
-              if (seconds == null) return false;
-              if (seconds !== item.duration_seconds) patchItem(item, { duration_seconds: seconds });
-            }}
-          />
-        )}
-      </td>
-      {visibleColumns.map((c) => (
-        <td key={c.id} className={isHeader ? "" : undefined}>
-          {!isHeader && <CustomCell column={c} value={cells[c.id]} row={index} label={`${c.name} for ${label}`} disabled={!editable} onCommit={(v) => setCell(item, c.id, v)} />}
-        </td>
-      ))}
-      <td>
-        {!isHeader && (
-          <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!editable} onCommit={(notes) => patchItem(item, { notes })} />
-        )}
-      </td>
-      <td className="px-1 py-1 text-right whitespace-nowrap">
-        {editable && (
-          <span className="inline-flex items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-            <RowButton label={`Insert item below ${label}`} onClick={() => insertItem(index, "item")}>
-              +
-            </RowButton>
-            <RowMenu
-              label={label}
-              isHeader={isHeader}
-              color={item.color ?? null}
-              isHard={isHard}
-              canFix={!isHeader && timing.plannedStart != null}
-              onInsert={(where, kind) => insertItem(where === "above" ? index - 1 : index, kind)}
-              onDuplicate={() => duplicateItem(item, index)}
-              onColor={(c) => patchItem(item, { color: c })}
-              onToggleHard={() => patchItem(item, { hard_start: isHard ? null : new Date(timing.plannedStart!).toISOString() })}
-              onConvert={() => patchItem(item, { kind: isHeader ? "item" : "header", hard_start: null })}
-              onDelete={() => deleteItem(item)}
-            />
-          </span>
-        )}
-      </td>
-    </tr>
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-label="Switch rundown"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-surface-2 hover:text-fg aria-expanded:bg-surface-2"
+      >
+        ▾
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="w-64">
+          <div className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-widest text-muted uppercase">Rundowns in this event</div>
+          {siblings.map((r) => (
+            <Link
+              key={r.id}
+              href={`/r/${r.id}`}
+              onClick={() => setOpen(false)}
+              aria-current={r.id === current ? "page" : undefined}
+              className="flex items-center justify-between rounded-md px-3 py-1.5 text-sm hover:bg-surface-3 aria-[current=page]:font-semibold"
+            >
+              <span className="truncate">{r.name}</span>
+              {r.id === current && <span className="text-accent">✓</span>}
+            </Link>
+          ))}
+        </div>
+      </Popover>
+    </>
   );
 }
 
-function RowButton({ label, onClick, danger, expanded, children }: { label: string; onClick: () => void; danger?: boolean; expanded?: boolean; children: string }) {
+function ViewsMenu({ rundownId }: { rundownId: string }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-expanded={expanded}
-      onClick={onClick}
-      className={`rounded px-1.5 py-0.5 opacity-60 hover:bg-surface-3 hover:opacity-100 ${danger ? "hover:text-live" : ""}`}
-    >
-      {children}
+    <>
+      <button ref={anchor} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={buttonStyles.secondary}>
+        Views ▾
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <div className="w-64">
+          {VIEW_LINKS.map(([path, label, hint]) => (
+            <Link key={path} href={`/r/${rundownId}/${path}`} className="block rounded-md px-3 py-2 hover:bg-surface-3">
+              <span className="block text-sm font-medium">{label}</span>
+              <span className="block text-xs text-muted">{hint}</span>
+            </Link>
+          ))}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+function SelectionPill({ onClear, menu, editable }: { onClear: () => void; menu: (done: () => void) => ReactNode; editable: boolean }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="flex animate-pop-in items-center rounded-full border border-accent/40 bg-accent/10 text-sm">
+      <button type="button" onClick={onClear} aria-label="Clear selection" className="flex size-7 items-center justify-center rounded-full text-accent hover:bg-accent/15">
+        ×
+      </button>
+      <button
+        ref={anchor}
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1 font-medium text-fg hover:bg-accent/15"
+      >
+        <span className="flex size-5 items-center justify-center rounded-full bg-accent text-[11px] text-accent-fg">1</span>
+        row selected ▾
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        {editable ? menu(() => setOpen(false)) : <p className="w-56 px-3 py-2 text-sm text-muted">View only. Press ⌘C to copy the row.</p>}
+      </Popover>
+    </div>
+  );
+}
+
+function PersonalViewMenu({ columns, view, onChange, onEditColumns }: { columns: EditorColumn[]; view: PersonalView; onChange: (v: PersonalView) => void; onEditColumns?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const toggleColumn = (id: string) =>
+    onChange({ ...view, hiddenColumns: view.hiddenColumns.includes(id) ? view.hiddenColumns.filter((x) => x !== id) : [...view.hiddenColumns, id] });
+  return (
+    <>
+      <button ref={anchor} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${buttonStyles.secondary} rounded-full`}>
+        <span aria-hidden>⚙︎</span> View
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <div className="w-72">
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">My view</div>
+          <p className="px-3 pb-2 text-xs text-muted">Only changes what you see on this device.</p>
+          {columns.map((c) => (
+            <Toggle key={c.id} label={c.name} on={!view.hiddenColumns.includes(c.id)} onChange={() => toggleColumn(c.id)} />
+          ))}
+          <div className="my-1 h-px bg-line" />
+          <Toggle label="Show hidden rows" on={!view.hideHiddenRows} onChange={() => onChange({ ...view, hideHiddenRows: !view.hideHiddenRows })} />
+          {onEditColumns && (
+            <>
+              <div className="my-1 h-px bg-line" />
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onEditColumns();
+                }}
+                className="w-full rounded-md px-3 py-1.5 text-left text-sm hover:bg-surface-3"
+              >
+                Edit columns for everyone…
+              </button>
+            </>
+          )}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: () => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={onChange} className="flex w-full items-center justify-between rounded-md px-3 py-1.5 text-sm hover:bg-surface-3">
+      <span className="truncate">{label}</span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${on ? "bg-accent" : "bg-line-strong"}`}>
+        <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform duration-200 ${on ? "translate-x-4" : ""}`} />
+      </span>
     </button>
   );
 }
 
-function CustomCell({
-  column,
-  value,
-  row,
-  label,
-  disabled,
-  onCommit,
-}: {
-  column: EditorColumn;
-  value: Json | undefined;
-  row: number;
-  label: string;
-  disabled: boolean;
-  onCommit: (value: Json | null) => void;
-}) {
-  const text = value == null ? "" : String(value);
-  if (column.type === "dropdown")
-    return <SelectCell value={text} options={dropdownOptions(column)} row={row} col={column.id} label={label} disabled={disabled} onCommit={(v) => onCommit(v || null)} />;
+/** Searchable text of a row: title, notes and custom cells, without formatting markers. */
+function rowText(item: EditorItem): string {
+  const cells = Object.values(cellsOf(item)).map((v) => (v == null ? "" : String(v)));
+  return [item.title, item.notes, ...cells].map(plainText).join("\n").toLowerCase();
+}
+
+function SearchBox({ inputRef, value, onChange, matches }: { inputRef: React.RefObject<HTMLInputElement | null>; value: string; onChange: (v: string) => void; matches: number | null }) {
   return (
-    <TextCell
-      value={text}
-      row={row}
-      col={column.id}
-      label={label}
-      disabled={disabled}
-      type={column.type === "number" ? "number" : column.type === "time" ? "time" : "text"}
-      onCommit={(v) => {
-        const trimmed = v.trim();
-        if (!trimmed) return onCommit(null);
-        if (column.type === "number") {
-          const n = Number(trimmed);
-          if (!Number.isFinite(n)) return false;
-          return onCommit(n);
-        }
-        onCommit(trimmed);
-      }}
-    />
+    <label className="relative flex items-center">
+      <span className="pointer-events-none absolute left-3 text-faint" aria-hidden>
+        <svg viewBox="0 0 16 16" className="size-3.5">
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        role="searchbox"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && (onChange(""), e.currentTarget.blur())}
+        placeholder="Search"
+        aria-label="Search rows"
+        className="w-40 rounded-full border border-line bg-bg py-1 pr-12 pl-8 text-sm transition-[width,border-color] duration-200 focus:w-60 focus:border-accent focus:outline-none"
+      />
+      <span className="pointer-events-none absolute right-3 text-[11px] text-faint">{matches != null ? `${matches} found` : <kbd className="font-sans">/</kbd>}</span>
+    </label>
   );
 }
 
-const ROW_COLOR_STYLES: Record<RowColor, { swatch: string; item: string; header: string }> = {
-  red: { swatch: "bg-red-500", item: "bg-red-500/15", header: "bg-red-600 text-white" },
-  orange: { swatch: "bg-orange-500", item: "bg-orange-500/15", header: "bg-orange-500 text-white" },
-  yellow: { swatch: "bg-yellow-400", item: "bg-yellow-400/20", header: "bg-yellow-400 text-neutral-900" },
-  green: { swatch: "bg-green-500", item: "bg-green-500/15", header: "bg-green-600 text-white" },
-  blue: { swatch: "bg-blue-500", item: "bg-blue-500/15", header: "bg-blue-600 text-white" },
-  purple: { swatch: "bg-purple-500", item: "bg-purple-500/15", header: "bg-purple-600 text-white" },
-  gray: { swatch: "bg-neutral-500", item: "bg-neutral-500/15", header: "bg-neutral-700 text-white" },
-};
-
-function RowMenu({
-  label,
-  isHeader,
-  color,
-  isHard,
-  canFix,
-  onInsert,
-  onDuplicate,
-  onColor,
-  onToggleHard,
-  onConvert,
-  onDelete,
-}: {
-  label: string;
-  isHeader: boolean;
-  color: RowColor | null;
-  isHard: boolean;
-  canFix: boolean;
-  onInsert: (where: "above" | "below", kind: "item" | "header") => void;
-  onDuplicate: () => void;
-  onColor: (color: RowColor | null) => void;
-  onToggleHard: () => void;
-  onConvert: () => void;
-  onDelete: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+/** Bold, italic, underline, text color and highlight for the cell being edited, like Shoflo's toolbar. */
+function FormatBar() {
+  const [active, setActive] = useState(false);
   useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", close);
+    const update = () => setActive(activeRichCell() != null);
+    const later = () => setTimeout(update, 0); // focus has moved by the next tick
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", later);
     return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", close);
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", later);
     };
-  }, [open]);
-
-  const run = (fn: () => void) => () => {
-    fn();
-    setOpen(false);
+  }, []);
+  const apply = (format: Format | "clear") => {
+    const el = activeRichCell();
+    if (el) formatTextarea(el, format);
   };
-  const itemClass = "flex w-full items-center rounded px-2.5 py-1.5 text-left text-sm text-fg hover:bg-surface-3";
-
+  const keep = (e: React.MouseEvent) => e.preventDefault(); // keep focus (and the selection) in the cell
+  const btn = "flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent";
   return (
-    <div ref={ref} className="relative inline-block">
-      <RowButton label={`More actions for ${label}`} onClick={() => setOpen((o) => !o)} expanded={open}>
-        ⋯
-      </RowButton>
-      {open && (
-        <div role="menu" className="absolute top-full right-0 z-40 mt-1 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 text-left font-normal shadow-xl shadow-black/15">
-          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("above", "item"))}>
-            Insert row above
-          </button>
-          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("below", "item"))}>
-            Insert row below
-          </button>
-          <button role="menuitem" className={itemClass} onClick={run(() => onInsert("below", "header"))}>
-            Insert segment below
-          </button>
-          <button role="menuitem" className={itemClass} onClick={run(onDuplicate)}>
-            Duplicate row
-          </button>
-          <div className="my-1 border-t border-line" />
-          <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-muted uppercase">Highlight</div>
-          <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
-            <button
-              role="menuitemradio"
-              aria-checked={color == null}
-              aria-label="No highlight"
-              title="No highlight"
-              onClick={run(() => onColor(null))}
-              className={`size-5 rounded-full border border-line-strong bg-bg ${color == null ? "ring-2 ring-accent ring-offset-1 ring-offset-surface-2" : ""}`}
-            />
-            {(Object.keys(ROW_COLOR_STYLES) as RowColor[]).map((c) => (
-              <button
-                key={c}
-                role="menuitemradio"
-                aria-checked={color === c}
-                aria-label={`Highlight ${c}`}
-                title={c[0]!.toUpperCase() + c.slice(1)}
-                onClick={run(() => onColor(c))}
-                className={`size-5 rounded-full ${ROW_COLOR_STYLES[c].swatch} ${color === c ? "ring-2 ring-accent ring-offset-1 ring-offset-surface-2" : ""}`}
-              />
-            ))}
-          </div>
-          <div className="my-1 border-t border-line" />
-          {!isHeader && (
-            <button role="menuitem" className={`${itemClass} disabled:opacity-40`} disabled={!isHard && !canFix} onClick={run(onToggleHard)} title={!isHard && !canFix ? "Set the rundown's start time first" : undefined}>
-              {isHard ? "Let start time follow" : "Fix start time"}
-            </button>
-          )}
-          <button role="menuitem" className={itemClass} onClick={run(onConvert)}>
-            {isHeader ? "Convert to item" : "Convert to segment"}
-          </button>
-          <div className="my-1 border-t border-line" />
-          <button role="menuitem" className={`${itemClass} text-live hover:bg-live/10`} onClick={run(onDelete)}>
-            Delete row
-          </button>
-        </div>
-      )}
+    <div role="toolbar" aria-label="Text formatting" title={active ? undefined : "Click into a cell to format text"} className="flex items-center gap-0.5 rounded-full border border-line bg-bg px-1.5 py-0.5">
+      <button type="button" className={`${btn} font-bold`} disabled={!active} onMouseDown={keep} onClick={() => apply("bold")} aria-label="Bold (⌘B)" title="Bold (⌘B)">
+        B
+      </button>
+      <button type="button" className={`${btn} italic`} disabled={!active} onMouseDown={keep} onClick={() => apply("italic")} aria-label="Italic (⌘I)" title="Italic (⌘I)">
+        I
+      </button>
+      <button type="button" className={`${btn} underline underline-offset-2`} disabled={!active} onMouseDown={keep} onClick={() => apply("underline")} aria-label="Underline (⌘U)" title="Underline (⌘U)">
+        U
+      </button>
+      <span className="mx-1 h-4 w-px bg-line" />
+      <ColorPicker kind="color" disabled={!active} onPick={(c) => apply({ color: c })} />
+      <ColorPicker kind="highlight" disabled={!active} onPick={(c) => apply({ highlight: c })} />
+      <button type="button" className={btn} disabled={!active} onMouseDown={keep} onClick={() => apply("clear")} aria-label="Clear formatting" title="Clear formatting">
+        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+          <path d="M4 3h9M8.5 3L6 13M3 13h5M11 10l4 4M15 10l-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </button>
     </div>
+  );
+}
+
+function ColorPicker({ kind, disabled, onPick }: { kind: "color" | "highlight"; disabled: boolean; onPick: (c: TextColor) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const label = kind === "color" ? "Text color" : "Highlight";
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={disabled}
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent"
+      >
+        {kind === "color" ? (
+          <span className="font-semibold underline decoration-[#e5484d] decoration-[3px] underline-offset-2">A</span>
+        ) : (
+          <span className="rounded-[3px] bg-[#ffc53d] px-1 text-xs font-semibold text-neutral-900">A</span>
+        )}
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="flex gap-1.5 p-1" onMouseDown={(e) => e.preventDefault()}>
+          {TEXT_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`${label}: ${c}`}
+              title={c[0]!.toUpperCase() + c.slice(1)}
+              onClick={() => {
+                onPick(c);
+                setOpen(false);
+              }}
+              className="flex size-7 items-center justify-center rounded-md text-sm font-bold transition-transform hover:scale-110"
+              style={kind === "color" ? { color: TEXT_COLOR_HEX[c].fg } : { background: TEXT_COLOR_HEX[c].bg, color: TEXT_COLOR_HEX[c].ink }}
+            >
+              A
+            </button>
+          ))}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** Left rail: every title row and segment with its start, for jumping around a long show. */
+function Outline({
+  items,
+  numbers,
+  timings,
+  segments,
+  colors,
+  collapsed,
+  selectedId,
+  liveIndex,
+  total,
+  timeZone,
+  onJump,
+  onToggle,
+}: {
+  items: EditorItem[];
+  numbers: string[];
+  timings: ItemTiming[];
+  segments: Map<string, number>;
+  colors: string[];
+  collapsed: ReadonlySet<string>;
+  selectedId: string | null;
+  liveIndex: number;
+  total: number;
+  timeZone: string;
+  onJump: (id: string) => void;
+  onToggle: (id: string) => void;
+}) {
+  // The segment the live cue sits in, so the outline can mark it.
+  let liveSegment: string | null = null;
+  for (let i = liveIndex; i >= 0; i--) {
+    if (items[i]?.kind === "header") {
+      liveSegment = items[i]!.id;
+      break;
+    }
+  }
+  const liveOffset = liveIndex >= 0 ? (timings[liveIndex]?.offsetSeconds ?? 0) : null;
+  const heads = items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === "header");
+  return (
+    <nav aria-label="Outline" className="hidden h-full w-60 shrink-0 animate-fade-in flex-col gap-1 overflow-y-auto pt-1 pb-6 lg:flex">
+      <div className="px-2.5 pb-1.5 text-xs font-medium text-muted">Outline</div>
+      {heads.length === 0 && <p className="px-2.5 text-xs text-faint">Add segments to see them here.</p>}
+      {heads.map(({ item, index }) => {
+        const isTitle = Boolean(item.title_row);
+        const start = timings[index]?.plannedStart;
+        const isCollapsed = collapsed.has(item.id);
+        return (
+          <div
+            key={item.id}
+            className={`group/o flex items-center rounded-xl transition-colors ${item.id === selectedId ? "bg-bg shadow-sm shadow-black/10 ring-1 ring-line" : "hover:bg-surface-2"}`}
+          >
+            <button type="button" onClick={() => onJump(item.id)} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-sm">
+              {isTitle ? (
+                <span className="size-2.5 shrink-0 rounded-full bg-fg" aria-hidden />
+              ) : (
+                <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: colors[index] }} aria-hidden />
+              )}
+              <span className={`min-w-0 flex-1 truncate ${isTitle ? "font-semibold" : ""}`}>
+                <span className="mr-1.5 font-mono text-xs text-faint">{numbers[index]}</span>
+                {plainText(item.title) || (isTitle ? "Title" : "Segment")}
+              </span>
+              {item.id === liveSegment && <span className="size-2 shrink-0 animate-pulse rounded-full bg-live" title="On now" />}
+              <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
+                {start != null ? formatClock(start, timeZone, false) : segments.has(item.id) ? formatDuration(segments.get(item.id)!) : ""}
+              </span>
+            </button>
+            {!isTitle && (
+              <button
+                type="button"
+                onClick={() => onToggle(item.id)}
+                aria-label={isCollapsed ? "Expand segment" : "Collapse segment"}
+                aria-expanded={!isCollapsed}
+                className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 transition group-hover/o:opacity-100 hover:bg-surface-3 focus-visible:opacity-100 aria-[expanded=false]:opacity-100"
+              >
+                <svg viewBox="0 0 16 16" className="size-3 transition-transform duration-200" style={{ transform: isCollapsed ? "rotate(-90deg)" : undefined }} aria-hidden>
+                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <div className="mt-4 rounded-2xl border border-line bg-bg p-3.5">
+        <div className="text-xs text-muted">{liveOffset != null ? "Show progress" : "Planned runtime"}</div>
+        <div className="mt-1 font-mono text-lg font-semibold tabular-nums">
+          {liveOffset != null ? formatDuration(liveOffset) : formatDuration(total)}
+          {liveOffset != null && <span className="ml-1.5 text-xs font-normal text-muted">of {formatDuration(total)}</span>}
+        </div>
+        {liveOffset != null && total > 0 && (
+          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface-3">
+            <div className="h-full rounded-full bg-fg transition-[width] duration-500" style={{ width: `${Math.min(100, (liveOffset / total) * 100)}%` }} />
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+function SidebarIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M6 3v10" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function CollapseIcon({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+      <path d={open ? "M4 6l4-3 4 3M4 10l4 3 4-3" : "M4 3l4 3 4-3M4 13l4-3 4 3"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }

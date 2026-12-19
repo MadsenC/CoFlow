@@ -156,3 +156,24 @@ describe("withClockTime", () => {
     expect(withClockTime(base, "soon", tz)).toBeNull();
   });
 });
+
+describe("floated items and title rows", () => {
+  const start = Date.UTC(2027, 0, 21, 15, 0, 0);
+  const items = [
+    { id: "t", kind: "header" as const, duration_seconds: 0, title_row: true },
+    { id: "h", kind: "header" as const, duration_seconds: 0 },
+    { id: "a", kind: "item" as const, duration_seconds: 60 },
+    { id: "f", kind: "item" as const, duration_seconds: 600, floated: true },
+    { id: "b", kind: "item" as const, duration_seconds: 30 },
+  ];
+  it("leaves floated items out of start times, totals and the planned end", () => {
+    const t = computeTimings(items, start, null, 0);
+    expect(t[4]!.plannedStart).toBe(start + 60_000);
+    expect(totalDurationSeconds(items)).toBe(90);
+    expect(plannedEnd(items, start)).toBe(start + 90_000);
+    expect(segmentDurations(items).get("h")).toBe(90);
+  });
+  it("gives title rows no segment total", () => {
+    expect(segmentDurations(items).has("t")).toBe(false);
+  });
+});

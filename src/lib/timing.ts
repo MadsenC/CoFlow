@@ -7,6 +7,10 @@ export type TimedItem = {
   duration_seconds: number;
   /** Fixed start time (ISO). The item starts then regardless of what runs before it; later items follow it. */
   hard_start?: string | null;
+  /** Floated items stay in the rundown but are left out of timing. */
+  floated?: boolean;
+  /** For headers: a title band, which ends the segment above and has no total. */
+  title_row?: boolean;
 };
 
 export type LiveState = {
@@ -29,7 +33,7 @@ export type ItemTiming = {
 
 const hardStartOf = (i: TimedItem) => (i.hard_start ? Date.parse(i.hard_start) : null);
 
-const durationOf = (i: TimedItem) => (i.kind === "header" ? 0 : i.duration_seconds);
+const durationOf = (i: TimedItem) => (i.kind === "header" || i.floated ? 0 : i.duration_seconds);
 
 export function totalDurationSeconds(items: TimedItem[]): number {
   return items.reduce((sum, i) => sum + durationOf(i), 0);
@@ -73,7 +77,7 @@ export function computeTimings(
   let projectedCursor: number | null = null;
 
   return items.map((item, index) => {
-    const hard = item.kind === "item" ? hardStartOf(item) : null;
+    const hard = item.kind === "item" && !item.floated ? hardStartOf(item) : null;
     let gapSeconds: number | null = null;
     if (hard != null) {
       if (cursor != null) gapSeconds = Math.round((hard - cursor) / 1000);
@@ -207,10 +211,10 @@ export function segmentDurations(items: TimedItem[]): Map<string, number> {
   let header: string | null = null;
   for (const i of items) {
     if (i.kind === "header") {
-      header = i.id;
-      totals.set(i.id, 0);
+      header = i.title_row ? null : i.id;
+      if (header) totals.set(i.id, 0);
     } else if (header) {
-      totals.set(header, totals.get(header)! + i.duration_seconds);
+      totals.set(header, totals.get(header)! + durationOf(i));
     }
   }
   return totals;

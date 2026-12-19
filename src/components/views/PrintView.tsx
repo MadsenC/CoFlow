@@ -1,4 +1,5 @@
 import { cellOf, cellText, formatClockTime, formatDate, overUnderLabel } from "@/lib/show-views";
+import { RichText } from "@/components/RichText";
 import { computeTimings, formatDuration, plannedOverUnderSeconds, totalDurationSeconds } from "@/lib/timing";
 import { PrintButton } from "./PrintButton";
 import type { ViewData } from "./types";
@@ -54,10 +55,11 @@ export function PrintView({ data }: { data: ViewData }) {
           {(() => {
             let n = 0;
             return data.items.map((item, idx) => {
+              if ((item as { hidden?: boolean }).hidden) return null; // hidden rows stay out of show views
               if (item.kind === "header") {
                 return (
                   <tr key={item.id} className="break-inside-avoid border-b border-neutral-400 bg-neutral-200 print:bg-neutral-200">
-                    <td colSpan={4 + data.columns.length} className="px-1 py-1 font-semibold uppercase">{item.title}</td>
+                    <td colSpan={4 + data.columns.length} className="px-1 py-1 font-semibold uppercase"><RichText value={item.title} /></td>
                   </tr>
                 );
               }
@@ -69,12 +71,12 @@ export function PrintView({ data }: { data: ViewData }) {
                     {t.plannedStart != null ? formatClockTime(t.plannedStart, tz) : formatDuration(t.offsetSeconds)}
                   </td>
                   <td className="py-1.5 pr-2">
-                    <div className="font-medium">{item.title}</div>
-                    {item.notes && <div className="whitespace-pre-line text-neutral-600">{item.notes}</div>}
+                    <div className="font-medium"><RichText value={item.title} /></div>
+                    {item.notes && <div className="whitespace-pre-line text-neutral-600"><RichText value={item.notes} /></div>}
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono tabular-nums">{formatDuration(item.duration_seconds)}</td>
                   {data.columns.map((c) => (
-                    <td key={c.id} className="py-1.5 pr-2 whitespace-pre-line">{cellText(cellOf(item.cells, c.id))}</td>
+                    <td key={c.id} className="py-1.5 pr-2 whitespace-pre-line"><RichText value={cellText(cellOf(item.cells, c.id))} /></td>
                   ))}
                 </tr>
               );
