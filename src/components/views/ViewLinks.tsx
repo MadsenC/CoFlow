@@ -4,6 +4,7 @@ const VIEWS = [
   ["follow", "Follow"],
   ["timer", "Timer"],
   ["display", "Display"],
+  ["prompter", "Prompter"],
   ["print", "Print"],
 ] as const;
 

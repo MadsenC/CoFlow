@@ -205,3 +205,33 @@ export async function setPrivateNote(itemId: string, body: string): Promise<Acti
   }
   return done(supabase.from("item_private_notes").upsert({ item_id: itemId, user_id: userId, body }).select("item_id"));
 }
+
+/** Bulk insert rows (and any new text columns) from a CSV import, in one request each. */
+export async function importRows(
+  rundownId: string,
+  input: {
+    columns: { id: string; name: string; position: string }[];
+    items: { id: string; position: string; kind: "item" | "header"; title: string; duration_seconds: number; notes: string; cells: Json }[];
+  },
+): Promise<ActionResult> {
+  if (input.items.length === 0) return { error: "The file has no rows to import." };
+  if (input.items.length > 2000 || input.columns.length > 50) return { error: "That file is too large. Import up to 2,000 rows and 50 columns." };
+  for (const c of input.columns) if (!c.name.trim() || c.name.trim().length > 80) return { error: "Column names need 1 to 80 characters." };
+  for (const i of input.items) if (!validDuration(i.duration_seconds) || (i.kind !== "item" && i.kind !== "header")) return { error: "A row has an invalid duration." };
+  const { supabase, userId } = await requireUser();
+  if (input.columns.length) {
+    const res = await done(
+      supabase
+        .from("rundown_columns")
+        .insert(input.columns.map((c) => ({ id: c.id, name: c.name.trim(), position: c.position, type: "text" as ColumnType, rundown_id: rundownId })))
+        .select("id"),
+    );
+    if (res.error) return res;
+  }
+  return done(
+    supabase
+      .from("rundown_items")
+      .insert(input.items.map((i) => ({ ...i, title: i.title.slice(0, 500), notes: i.notes.slice(0, 20000), rundown_id: rundownId, updated_by: userId })))
+      .select("id"),
+  );
+}

@@ -39,6 +39,7 @@ export async function guestViewData(supabase: Client, token: string): Promise<Vi
   await io(); // the Date.now() below must not run during a prerender
   return {
     view: g.view,
+    prompterColumn: g.prompter_column ?? null,
     rundown: g.rundown,
     projectName: g.project?.name ?? "",
     timeZone: g.project?.time_zone ?? "UTC",

@@ -16,7 +16,7 @@ export type WorkspaceRole = "owner" | "editor" | "viewer";
 export type RundownStatus = "draft" | "live" | "done";
 export type ColumnType = "text" | "number" | "time" | "person" | "dropdown";
 export type ItemKind = "item" | "header";
-export type GuestView = "follow" | "timer" | "display";
+export type GuestView = "follow" | "timer" | "display" | "prompter";
 
 export type Profile = {
   id: string;
@@ -145,6 +145,11 @@ export type GuestLink = {
   label: string | null;
   expires_at: string | null;
   revoked_at: string | null;
+  /** Columns the guest sees; null = every visible column. */
+  column_ids: string[] | null;
+  show_notes: boolean;
+  /** Prompter links: the column that scrolls; null = notes. */
+  prompter_column: string | null;
   created_by: string | null;
   created_at: string;
 };
@@ -152,6 +157,8 @@ export type GuestLink = {
 /** Shape returned by the guest_rundown(token) RPC. */
 export type GuestRundown = {
   view: GuestView;
+  /** Added in 20261219050000_guest_columns_prompter.sql. */
+  prompter_column?: string | null;
   rundown: Omit<Rundown, "workspace_id">;
   /** Added in 20261218120000_show_views.sql. */
   project: Pick<Project, "name" | "time_zone">;

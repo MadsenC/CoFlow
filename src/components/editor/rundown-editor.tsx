@@ -13,12 +13,14 @@ import { LiveNav } from "@/components/live/LiveNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonStyles } from "@/components/ui";
 import type { ColumnType, Json, RundownArchiveEntry, RundownSettings } from "@/lib/database.types";
-import { positionBetween } from "@/lib/ordering";
+import { positionBetween, positionsAfter } from "@/lib/ordering";
+import { parseCsv, planImport } from "@/lib/csv";
 import {
   computeTimings,
   formatClock,
   formatDuration,
   liveOverUnderSeconds,
+  parseDuration,
   plannedEnd,
   plannedOverUnderSeconds,
   segmentDurations,
@@ -33,6 +35,7 @@ import { TEXT_COLOR_HEX } from "@/components/RichText";
 import { TEXT_COLORS, plainText, type Format, type TextColor } from "@/lib/rich-text";
 import { activeRichCell, focusCell, formatTextarea } from "./cells";
 import { ColumnManager } from "./column-manager";
+import { exportCsv, exportWord, type ExportInput } from "./export";
 import { verticalOnly } from "./dnd";
 import { CardGap, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
 import {
@@ -69,6 +72,7 @@ const VIEW_LINKS = [
   ["follow", "Follow", "Read-only rundown that tracks the live cue"],
   ["timer", "Speaker timer", "Big countdown for talent"],
   ["display", "Display", "Now and next for confidence monitors"],
+  ["prompter", "Prompter", "Scrolling script that follows the live cue"],
   ["print", "Print / PDF", "Paper copy of the rundown"],
 ] as const;
 
@@ -382,6 +386,41 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   function deleteItem(item: EditorItem, verb = "Archived") {
     if (item.locked) return;
     void archiveRows([item], verb);
+  }
+
+  function exportInput(): ExportInput {
+    return { name: rundown.name, items, columns, numbers, starts: timings.map((t) => t.plannedStart), timeZone };
+  }
+
+  /** Append rows from a CSV file. Headers that match a column fill it; new headers become text columns. */
+  async function importCsv(file: File) {
+    setError(null);
+    if (file.size > 2_000_000) return setError("That file is too large. Import a CSV under 2 MB.");
+    const plan = planImport(parseCsv(await file.text()), parseDuration);
+    if (plan.rows.length === 0) return setError("No rows found. The first line should be headers like Title, Duration, Notes.");
+    const byName = new Map(columns.map((c) => [c.name.trim().toLowerCase(), c.id]));
+    const newNames = plan.extraColumns.filter((n) => !byName.has(n.toLowerCase()));
+    const colPositions = positionsAfter(columns.at(-1)?.position ?? null, newNames.length);
+    const newColumns = newNames.map((name, i) => ({ id: crypto.randomUUID(), name, position: colPositions[i]! }));
+    for (const c of newColumns) byName.set(c.name.toLowerCase(), c.id);
+    const positions = positionsAfter(items.at(-1)?.position ?? null, plan.rows.length);
+    const rows = plan.rows.map((r, i) => ({
+      id: crypto.randomUUID(),
+      position: positions[i]!,
+      kind: r.kind,
+      title: r.title,
+      duration_seconds: r.kind === "header" ? 0 : r.duration_seconds,
+      notes: r.notes,
+      cells: Object.fromEntries(Object.entries(r.cells).map(([name, v]) => [byName.get(name.toLowerCase())!, v])) as Json,
+    }));
+    const res = await actions.importRows(rundown.id, { columns: newColumns, items: rows }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Couldn't import." }));
+    if (res.error) return setError(res.error);
+    for (const c of newColumns) dispatch({ type: "column/upsert", column: { ...c, type: "text", options: null, width: 180, hidden: false } });
+    for (const r of rows) {
+      dispatch({ type: "item/upsert", item: r });
+      markFresh(r.id);
+    }
+    setUndo({ label: `Imported ${rows.length} ${rows.length === 1 ? "row" : "rows"}.`, run: () => void archiveRows(rows, "Removed") });
   }
 
   /** Put an archived entry back into the rundown. */
@@ -705,7 +744,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
 
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
-          <ViewsMenu rundownId={rundown.id} />
+          <ViewsMenu rundownId={rundown.id} editable={editable} onExport={(kind) => (kind === "csv" ? exportCsv : exportWord)(exportInput())} onImport={(f) => void importCsv(f)} />
           <SettingsMenu settings={settings} editable={editable} onChange={patchSettings} />
           <ThemeToggle />
         </div>
@@ -1037,9 +1076,11 @@ function RundownSwitcher({ current, siblings }: { current: string; siblings: { i
   );
 }
 
-function ViewsMenu({ rundownId }: { rundownId: string }) {
+function ViewsMenu({ rundownId, editable, onExport, onImport }: { rundownId: string; editable: boolean; onExport: (kind: "csv" | "word") => void; onImport: (file: File) => void }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const item = "block w-full rounded-md px-3 py-2 text-left hover:bg-surface-3";
   return (
     <>
       <button ref={anchor} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={buttonStyles.secondary}>
@@ -1048,11 +1089,46 @@ function ViewsMenu({ rundownId }: { rundownId: string }) {
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
         <div className="w-64">
           {VIEW_LINKS.map(([path, label, hint]) => (
-            <Link key={path} href={`/r/${rundownId}/${path}`} className="block rounded-md px-3 py-2 hover:bg-surface-3">
+            <Link key={path} href={`/r/${rundownId}/${path}`} className={item}>
               <span className="block text-sm font-medium">{label}</span>
               <span className="block text-xs text-muted">{hint}</span>
             </Link>
           ))}
+          <div className="my-1 border-t border-line" />
+          <p className="px-3 pt-1.5 pb-0.5 text-[10px] font-semibold tracking-widest text-faint uppercase">Export</p>
+          <Link href={`/r/${rundownId}/print`} className={item}>
+            <span className="block text-sm font-medium">PDF</span>
+            <span className="block text-xs text-muted">Opens the print view. Choose “Save as PDF”.</span>
+          </Link>
+          <button type="button" className={item} onClick={() => { onExport("word"); setOpen(false); }}>
+            <span className="block text-sm font-medium">Word (.doc)</span>
+          </button>
+          <button type="button" className={item} onClick={() => { onExport("csv"); setOpen(false); }}>
+            <span className="block text-sm font-medium">CSV (Excel, Sheets)</span>
+          </button>
+          {editable && (
+            <>
+              <div className="my-1 border-t border-line" />
+              <button type="button" className={item} onClick={() => fileRef.current?.click()}>
+                <span className="block text-sm font-medium">Import CSV…</span>
+                <span className="block text-xs text-muted">Adds rows to the end. Uses Title, Duration, Notes, Type columns.</span>
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) {
+                    onImport(f);
+                    setOpen(false);
+                  }
+                }}
+              />
+            </>
+          )}
         </div>
       </Popover>
     </>

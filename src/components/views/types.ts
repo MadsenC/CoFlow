@@ -12,6 +12,8 @@ export type ViewData = {
   items: (Pick<GuestRundown["items"][number], "id" | "kind" | "title" | "duration_seconds" | "notes" | "cells"> &
     Partial<Pick<GuestRundown["items"][number], "color" | "hard_start" | "title_row" | "floated" | "locked" | "hidden" | "target_seconds" | "hide_time">>)[];
   live: Pick<NonNullable<GuestRundown["live"]>, "current_item_id" | "item_started_at" | "accumulated_offset_seconds"> | null;
+  /** Prompter guest links: the column whose text scrolls (null = notes). */
+  prompterColumn?: string | null;
   /** Server clock when this was read, ms. Used to correct each device's clock. */
   serverNow: number;
 };

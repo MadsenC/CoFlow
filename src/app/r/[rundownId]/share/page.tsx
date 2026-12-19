@@ -12,6 +12,7 @@ const VIEW_LABELS: Record<GuestView, string> = {
   follow: "Follow (read-only rundown that tracks the caller)",
   timer: "Speaker timer",
   display: "Display",
+  prompter: "Prompter (scrolling script)",
 };
 
 // Server-rendered once per request; outside render so the purity lint rule holds.
@@ -41,7 +42,12 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
     );
   }
 
-  const { data: links } = await supabase.from("guest_links").select("*").eq("rundown_id", rundownId).order("created_at", { ascending: false });
+  const [{ data: links }, { data: columns }] = await Promise.all([
+    supabase.from("guest_links").select("*").eq("rundown_id", rundownId).order("created_at", { ascending: false }),
+    supabase.from("rundown_columns").select("id, name, hidden").eq("rundown_id", rundownId).order("position", { ascending: true }),
+  ]);
+  const cols = (columns ?? []).filter((c) => !c.hidden);
+  const colName = new Map(cols.map((c) => [c.id, c.name]));
   const now = currentTimeMs();
 
   return (
@@ -71,6 +77,38 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
           <option value="30">Expires in 30 days</option>
         </Select>
         <Button type="submit">Create link</Button>
+        <details className="sm:col-span-4">
+          <summary className="cursor-pointer text-sm text-muted">What guests see</summary>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <fieldset className="space-y-1.5 text-sm">
+              <label className="flex items-center gap-2 font-medium">
+                <input type="checkbox" name="limit_columns" /> Only share these columns
+              </label>
+              {cols.length === 0 && <p className="text-xs text-muted">This rundown has no custom columns.</p>}
+              {cols.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 pl-6">
+                  <input type="checkbox" name="column" value={c.id} defaultChecked /> {c.name}
+                </label>
+              ))}
+            </fieldset>
+            <div className="space-y-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="show_notes" defaultChecked /> Show item notes
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-muted">Prompter script column (prompter links only)</span>
+                <Select name="prompter_column" defaultValue="" aria-label="Prompter script column">
+                  <option value="">Item titles and notes</option>
+                  {cols.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
+          </div>
+        </details>
       </form>
 
       {(links ?? []).length === 0 ? (
@@ -86,7 +124,16 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
                   <p className="font-medium">
                     {link.label || "Untitled link"} <span className="text-sm font-normal text-muted">· {link.view}</span>
                   </p>
-                  <p className={`text-xs ${state.active ? "text-ok" : "text-muted"}`}>{state.label}</p>
+                  <p className={`text-xs ${state.active ? "text-ok" : "text-muted"}`}>
+                    {state.label}
+                    {link.column_ids && (
+                      <span className="text-muted">
+                        {" "}
+                        · Columns: {link.column_ids.map((id) => colName.get(id)).filter(Boolean).join(", ") || "none"}
+                      </span>
+                    )}
+                    {!link.show_notes && <span className="text-muted"> · Notes hidden</span>}
+                  </p>
                 </div>
                 {state.active && (
                   <>
