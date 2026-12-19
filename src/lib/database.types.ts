@@ -133,6 +133,18 @@ export type GuestRundown = {
   live: Omit<RundownLiveState, "workspace_id" | "caller_id" | "undo_state"> | null;
 };
 
+/** Rows of admin_workspaces(). */
+export type AdminWorkspaceSummary = Pick<Workspace, "id" | "name" | "plan" | "created_at"> & {
+  members: number;
+  invites: number;
+  projects: number;
+};
+/** Shape of admin_workspace(ws). */
+export type AdminWorkspace = Pick<Workspace, "id" | "name" | "plan" | "created_at"> & {
+  members: { user_id: string; email: string; display_name: string | null; role: WorkspaceRole }[];
+  invites: { email: string; role: WorkspaceRole }[];
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -170,6 +182,17 @@ export type Database = {
       is_member: { Args: { ws: string }; Returns: boolean };
       can_edit: { Args: { ws: string }; Returns: boolean };
       is_owner: { Args: { ws: string }; Returns: boolean };
+      // Platform admin (20261219020000_platform_admin.sql). Reads return AdminWorkspaceSummary[] / AdminWorkspace.
+      is_platform_admin: { Args: Record<string, never>; Returns: boolean };
+      admin_workspaces: { Args: Record<string, never>; Returns: Json };
+      admin_workspace: { Args: { ws: string }; Returns: Json };
+      admin_create_workspace: { Args: { ws_name: string; owner_email: string; ws_plan?: string }; Returns: string };
+      admin_update_workspace: { Args: { ws: string; ws_name: string; ws_plan: string }; Returns: undefined };
+      admin_set_member: {
+        Args: { ws: string; member_email: string; member_role: WorkspaceRole };
+        Returns: undefined;
+      };
+      admin_remove_member: { Args: { ws: string; member_user: string | null; member_email: string | null }; Returns: undefined };
     };
     Enums: {
       workspace_role: WorkspaceRole;
