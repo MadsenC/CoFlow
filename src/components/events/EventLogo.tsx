@@ -41,7 +41,7 @@ export function EventLogo({
   const upload = (file: File) => {
     setError(null);
     if (!file.type.startsWith("image/")) return setError("Choose an image file.");
-    if (file.size > MAX_LOGO_BYTES) return setError("Logos can be up to 5 MB.");
+    if (file.size > MAX_LOGO_BYTES) return setError("Logos can be up to 1 MB.");
     startTransition(async () => {
       const path = eventObjectPath(workspaceId, projectId, `logo-${file.name}`, crypto.randomUUID());
       const { error: upErr } = await createClient().storage.from(EVENT_FILES_BUCKET).upload(path, file, { contentType: file.type });

@@ -75,12 +75,13 @@ function RowMenu({ name, onPick }: { name: string; onPick: (o: Open) => void }) 
   );
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    // No close() in a cleanup: in dev, React re-runs effects, and the async "close" event would
+    // fire onClose and shut the dialog right after it opens. Unmounting removes it anyway.
     const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (dialog && !dialog.open) dialog.showModal();
   }, []);
   return (
     <dialog
@@ -97,7 +98,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="grid gap-1 text-sm">
       <span className="text-muted">{label}</span>

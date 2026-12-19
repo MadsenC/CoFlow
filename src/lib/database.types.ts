@@ -70,6 +70,10 @@ export type Rundown = {
   settings: Json;
   /** Listed as a starting point when creating a rundown anywhere in the workspace. */
   is_template: boolean;
+  /** Game or session this rundown belongs to inside its event, e.g. "vs. Baylor". */
+  game_name: string | null;
+  /** Date of that game or session ("2027-10-16"). */
+  show_date: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -179,39 +183,7 @@ export type GuestLink = {
   created_at: string;
 };
 
-export type EventCrew = {
-  id: string;
-  workspace_id: string;
-  project_id: string;
-  name: string;
-  role: string;
-  email: string;
-  phone: string;
-  notes: string;
-  created_at: string;
-};
-export type EventFolder = {
-  id: string;
-  workspace_id: string;
-  project_id: string;
-  name: string;
-  created_by: string | null;
-  created_at: string;
-};
-export type EventFile = {
-  id: string;
-  workspace_id: string;
-  project_id: string;
-  folder_id: string | null;
-  name: string;
-  /** `<workspace_id>/<project_id>/<file>` in the event-files bucket. */
-  storage_path: string;
-  size_bytes: number;
-  mime_type: string;
-  uploaded_by: string | null;
-  created_at: string;
-};
-/** Private storage bucket for event files and logos. */
+/** Private storage bucket for event logos (images up to 1 MB). */
 export const EVENT_FILES_BUCKET = "event-files";
 
 /** Shape returned by the guest_rundown(token) RPC. */
@@ -256,10 +228,6 @@ export type Database = {
       item_private_notes: Table<{ item_id: string; user_id: string; workspace_id: string; body: string; updated_at: string }, "item_id">;
       rundown_live_state: Table<RundownLiveState, "rundown_id">;
       guest_links: Table<GuestLink, "rundown_id">;
-      // 20261219080000_event_resources.sql; workspace_id is filled from the project by a trigger.
-      event_crew: Table<EventCrew, "project_id" | "name">;
-      event_folders: Table<EventFolder, "project_id" | "name">;
-      event_files: Table<EventFile, "project_id" | "name" | "storage_path">;
     };
     Views: Record<never, never>;
     Functions: {

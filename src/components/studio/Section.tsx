@@ -4,7 +4,20 @@ import type { ReactNode } from "react";
  * Collapsible section in the rundown editor's segment-card style: a band header with a chevron,
  * title and count chip, over a rounded card body. Uses native <details>, so it needs no client JS.
  */
-export function Section({ title, count, defaultOpen = true, children }: { title: string; count?: number; defaultOpen?: boolean; children: ReactNode }) {
+export function Section({
+  title,
+  count,
+  meta,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  count?: number;
+  /** Extra chips after the count, e.g. a game date. */
+  meta?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
   return (
     <details open={defaultOpen} className="group/section mb-6 overflow-hidden rounded-2xl border border-line bg-bg">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 bg-surface-2/70 px-5 py-3 select-none hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
@@ -13,6 +26,7 @@ export function Section({ title, count, defaultOpen = true, children }: { title:
         </svg>
         <span className="font-semibold">{title}</span>
         {count != null && <Chip>{count}</Chip>}
+        {meta}
       </summary>
       <div className="border-t border-line">{children}</div>
     </details>

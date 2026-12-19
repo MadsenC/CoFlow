@@ -7,6 +7,7 @@ import { canEdit, getRole, requireUser } from "@/lib/auth";
 import { formatEventDate } from "@/lib/format";
 import { EventActions, type EventSummary } from "@/components/events/EventActions";
 import { createProject } from "./actions";
+import { gameSchedule } from "@/lib/event-games";
 import { EVENT_FILES_BUCKET } from "@/lib/database.types";
 
 /** Today's date ("2027-01-21") in a time zone, to split events into upcoming and past. */
@@ -32,7 +33,7 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   const [{ data: workspace }, { data: projects }, { data: rundowns }, role] = await Promise.all([
     supabase.from("workspaces").select("id, name").eq("id", workspaceId).maybeSingle(),
     projectsQuery,
-    supabase.from("rundowns").select("project_id").eq("workspace_id", workspaceId),
+    supabase.from("rundowns").select("project_id, game_name, show_date").eq("workspace_id", workspaceId),
     getRole(workspaceId),
   ]);
   if (!workspace) notFound();
@@ -41,12 +42,27 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   const { data: signed } = logoPaths.length ? await supabase.storage.from(EVENT_FILES_BUCKET).createSignedUrls(logoPaths, 60 * 60) : { data: [] };
   const logoOf = (p: { logo_path: string | null }) => (p.logo_path ? (signed?.find((s) => s.path === p.logo_path)?.signedUrl ?? null) : null);
   const editable = canEdit(role);
-  const countOf = (id: string) => (rundowns ?? []).filter((r) => r.project_id === id).length;
-
   const now = new Date();
-  const isPast = (p: EventRow) => !!p.event_date && p.event_date < todayIn(p.time_zone, now);
-  const upcoming = list.filter((p) => !isPast(p));
-  const past = list.filter(isPast).reverse();
+  // A season (no single date, rundowns grouped into games) shows its next game, or its last once it's over.
+  const infos = new Map(
+    list.map((p) => {
+      const own = (rundowns ?? []).filter((r) => r.project_id === p.id);
+      const schedule = gameSchedule(own, todayIn(p.time_zone, now));
+      const date = p.event_date ?? schedule.next ?? schedule.last;
+      const past = !!date && date < todayIn(p.time_zone, now);
+      return [p.id, { rundowns: own.length, games: schedule.games, next: schedule.next, date, past } satisfies EventInfo];
+    }),
+  );
+  const infoOf = (p: EventRow) => infos.get(p.id)!;
+  const byDate = (a: EventRow, b: EventRow) => {
+    const [x, y] = [infoOf(a).date, infoOf(b).date];
+    if (x === y) return a.name.localeCompare(b.name);
+    if (!x) return 1;
+    if (!y) return -1;
+    return x < y ? -1 : 1;
+  };
+  const upcoming = list.filter((p) => !infoOf(p).past).sort(byDate);
+  const past = list.filter((p) => infoOf(p).past).sort((a, b) => byDate(b, a));
   const total = list.length;
   const rundownTotal = (rundowns ?? []).length;
 
@@ -73,7 +89,7 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
             <CreatePopover label="New event">
               <form action={createProject.bind(null, workspaceId)} className="grid gap-3">
                 <h2 className="font-semibold">New event</h2>
-                <Input name="name" placeholder="Event name, e.g. Homecoming 2027" required autoFocus />
+                <Input name="name" placeholder="Event or season, e.g. 2027 Football" required autoFocus />
                 <div className="grid grid-cols-2 gap-2">
                   <Input name="venue" placeholder="Venue (optional)" className="min-w-0" />
                   <Input name="event_date" type="date" aria-label="Event date" className="min-w-0" />
@@ -97,7 +113,7 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
               </Link>
             </>
           ) : editable ? (
-            "No events yet. Use New event to create one, then add rundowns to it."
+            "No events yet. Use New event for a single show or a whole season, then add rundowns to it."
           ) : (
             "No events yet."
           )}
@@ -106,12 +122,12 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
         <>
           {upcoming.length > 0 && (
             <Section title="Upcoming" count={upcoming.length}>
-              <EventRows events={upcoming} countOf={countOf} logoOf={logoOf} editable={editable} />
+              <EventRows events={upcoming} infoOf={infoOf} logoOf={logoOf} editable={editable} />
             </Section>
           )}
           {past.length > 0 && (
             <Section title="Past" count={past.length} defaultOpen={upcoming.length === 0 || !!query}>
-              <EventRows events={past} countOf={countOf} logoOf={logoOf} editable={editable} />
+              <EventRows events={past} infoOf={infoOf} logoOf={logoOf} editable={editable} />
             </Section>
           )}
         </>
@@ -122,16 +138,27 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
 
 type EventRow = EventSummary & { logo_path: string | null };
 
-function EventRows({ events, countOf, logoOf, editable }: { events: EventRow[]; countOf: (id: string) => number; logoOf: (p: EventRow) => string | null; editable: boolean }) {
+type EventInfo = { rundowns: number; games: number; next: string | null; date: string | null; past: boolean };
+
+/** "Sat, Oct 16" for a Postgres date, without shifting it across time zones. */
+const shortDate = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+
+function EventRows({ events, infoOf, logoOf, editable }: { events: EventRow[]; infoOf: (p: EventRow) => EventInfo; logoOf: (p: EventRow) => string | null; editable: boolean }) {
   return (
     <ul className="divide-y divide-line">
       {events.map((p) => {
-        const count = countOf(p.id);
+        const info = infoOf(p);
+        const count = info.rundowns;
+        const when =
+          info.games > 0 && !p.event_date
+            ? [`${info.games} ${info.games === 1 ? "game" : "games"}`, info.next ? `next ${shortDate(info.next)}` : info.date ? `ended ${shortDate(info.date)}` : null]
+            : [formatEventDate(p.event_date) ?? "No date"];
         const logo = logoOf(p);
         return (
           <li key={p.id} className="group flex animate-row-in items-center gap-2 pr-3 transition-colors hover:bg-surface">
             <Link href={`/p/${p.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 pl-5">
-              <DateTile date={p.event_date} />
+              <DateTile date={info.date} />
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-2">
                   {logo && (
@@ -140,7 +167,7 @@ function EventRows({ events, countOf, logoOf, editable }: { events: EventRow[]; 
                   )}
                   <span className="truncate font-medium">{p.name}</span>
                 </span>
-                <span className="block truncate text-sm text-muted">{[formatEventDate(p.event_date) ?? "No date", p.venue].filter(Boolean).join(" · ")}</span>
+                <span className="block truncate text-sm text-muted">{[...when, p.venue].filter(Boolean).join(" · ")}</span>
               </span>
               <Chip label={count === 1 ? "rundown" : "rundowns"} className="max-sm:hidden">
                 {count}
