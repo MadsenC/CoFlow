@@ -47,9 +47,23 @@ Rows and columns use fractional indexes (`src/lib/ordering.ts`). Moving a row wr
 
 Rules: headers have no duration. Planned start = scheduled start + durations above. When the caller advances, add (actual − planned) of the finished item to `accumulated_offset_seconds`.
 
+## Rundown editor
+
+`/r/[id]` loads the rundown on the server and renders `src/components/editor/rundown-editor.tsx`. Editor state lives in a pure reducer (`src/components/editor/rundown-state.ts`). Each edit is dispatched optimistically, saved by a single-row server action in `src/app/r/[rundownId]/actions.ts`, and rolled back if the save fails. Custom cells are written with the `set_item_cell` RPC, which merges one key into `cells` so concurrent edits to other cells of the same row survive. Deleting a column leaves its values in `cells`, so Undo can restore them.
+
+For Realtime, dispatch the same reducer actions for remote changes: `item/upsert`, `item/delete`, `column/upsert`, `column/delete`, `rundown/patch`. Upserts replace by id, so the echo of a local edit is harmless.
+
 ## Real-time
 
 `rundowns`, `rundown_columns`, `rundown_items`, and `rundown_live_state` are in the `supabase_realtime` publication, so clients can subscribe to `postgres_changes` filtered by `rundown_id`. Realtime respects RLS. Use a channel named `rundown:<id>` for broadcast and presence. Timers must compute from `item_started_at` (server time) and correct for the device's clock offset.
+
+Live code lives in `src/lib/realtime/` (hooks and pure helpers) and `src/components/live/`:
+
+- `useRundownSync(snapshot, me)`: members' live rundown. Applies `postgres_changes` for items, columns, the rundown and live state, tracks presence (who is viewing and their selected item/field via `setFocus`), reloads everything on every (re)connect, and reports `connecting` / `live` / `reconnecting`. `onItemChange` lets the editor flash a cell someone else overwrote.
+- `useRundownPings(rundownId, onChange)`: a trigger sends a data-free `changed` broadcast on topic `rundown-changes:<id>` for any change to a rundown. Guests (who can't receive `postgres_changes`) and simple views refetch on each ping. `useGuestSync(token, data)` wraps it for guest links.
+- `useServerClock()` + `useNow(clock)`: device time corrected to the database clock via the `server_now()` RPC.
+- Show calling goes through RPCs that stamp times with the database clock and lock the live-state row: `live_next`, `live_back` (undoes the last cue exactly, else cues the previous item), `live_cue(rid, target)` (jump; `null` ends the show), `live_reset`, `live_take_control`, `live_release_control`. Only the current caller may cue; any editor can take control.
+- Pages: `/r/[id]/call` (show caller and live follow for members) and `/r/[id]/share` (guest links). `LiveNav` links editor, call and share pages.
 
 ## Duplication
 
