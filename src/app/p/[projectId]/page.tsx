@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Card, Input, Page, SectionTitle, SignOut, buttonStyles } from "@/components/ui";
 import { SubmitButton } from "@/components/SubmitButton";
-import { duplicateProject, duplicateRundown } from "@/components/views/actions";
+import { duplicateRundown } from "@/components/views/actions";
+import { EventActions } from "@/components/events/EventActions";
 import { ViewLinks } from "@/components/views/ViewLinks";
 import { canEdit, getRole, requireUser } from "@/lib/auth";
 import { formatEventDate } from "@/lib/format";
@@ -18,7 +19,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[projectId]"
   const { supabase, email } = await requireUser();
   const { data: project } = await supabase
     .from("projects")
-    .select("id, name, workspace_id, event_date, venue, time_zone")
+    .select("id, name, workspace_id, event_date, venue, notes, time_zone")
     .eq("id", projectId)
     .maybeSingle();
   if (!project) notFound();
@@ -43,15 +44,10 @@ export default async function ProjectPage({ params }: PageProps<"/p/[projectId]"
       ]}
       barRight={<SignOut email={email} />}
       actions={
-        editable && (
-          <form action={duplicateProject.bind(null, projectId)}>
-            <button type="submit" className={buttonStyles.secondary}>
-              Duplicate event
-            </button>
-          </form>
-        )
+        editable && <EventActions event={project} layout="buttons" />
       }
     >
+      {project.notes && <p className="-mt-4 mb-8 max-w-3xl text-sm whitespace-pre-line text-muted">{project.notes}</p>}
       <SectionTitle>Rundowns</SectionTitle>
       {list.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-muted">
