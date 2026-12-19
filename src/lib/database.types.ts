@@ -148,6 +148,7 @@ export type Database = {
         Returns: undefined;
       };
       guest_rundown: { Args: { link_token: string }; Returns: Json };
+      set_item_cell: { Args: { item_id: string; column_id: string; cell_value: Json }; Returns: boolean };
       workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
       is_member: { Args: { ws: string }; Returns: boolean };
       can_edit: { Args: { ws: string }; Returns: boolean };
