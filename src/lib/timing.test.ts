@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeTimings,
+  withGroupFlags,
   formatClock,
   formatDuration,
   liveOverUnderSeconds,
@@ -175,5 +176,22 @@ describe("floated items and title rows", () => {
   });
   it("gives title rows no segment total", () => {
     expect(segmentDurations(items).has("t")).toBe(false);
+  });
+});
+
+describe("withGroupFlags", () => {
+  it("floats and hides rows under a floated or hidden segment, until the next header", () => {
+    const items = [
+      { id: "s1", kind: "header" as const, floated: true, hidden: false },
+      { id: "a", kind: "item" as const },
+      { id: "s2", kind: "header" as const, hidden: true },
+      { id: "b", kind: "item" as const },
+      { id: "t", kind: "header" as const, title_row: true, floated: true },
+      { id: "c", kind: "item" as const },
+    ];
+    const out = withGroupFlags(items);
+    expect(out[1]).toMatchObject({ floated: true, hidden: false });
+    expect(out[3]).toMatchObject({ floated: false, hidden: true });
+    expect(out[5]).toBe(items[5]);
   });
 });

@@ -13,6 +13,24 @@ export type TimedItem = {
   title_row?: boolean;
 };
 
+/**
+ * Rows inherit "floated" and "hidden" from their segment: floating a segment floats every row in
+ * it, hiding a segment hides them from show views. Returns the same objects when nothing changes.
+ */
+export function withGroupFlags<T extends { kind: "item" | "header"; floated?: boolean | null; hidden?: boolean | null; title_row?: boolean | null }>(items: T[]): T[] {
+  let floated = false;
+  let hidden = false;
+  return items.map((item) => {
+    if (item.kind === "header") {
+      floated = !item.title_row && Boolean(item.floated);
+      hidden = !item.title_row && Boolean(item.hidden);
+      return item;
+    }
+    if ((floated && !item.floated) || (hidden && !item.hidden)) return { ...item, floated: item.floated || floated, hidden: item.hidden || hidden };
+    return item;
+  });
+}
+
 export type LiveState = {
   current_item_id: string | null;
   item_started_at: string | null; // ISO
