@@ -3,7 +3,7 @@
 import type { Json, Rundown, RundownColumn, RundownItem } from "@/lib/database.types";
 import { byPosition, positionBetween } from "@/lib/ordering";
 
-export type EditorRundown = Pick<Rundown, "id" | "name" | "scheduled_start" | "target_end" | "status"> & Partial<Pick<Rundown, "settings" | "is_template">>;
+export type EditorRundown = Pick<Rundown, "id" | "name" | "scheduled_start" | "target_end" | "status"> & Partial<Pick<Rundown, "settings">>;
 export type EditorColumn = Pick<RundownColumn, "id" | "name" | "type" | "options" | "width" | "position" | "hidden">;
 export type EditorItem = Pick<RundownItem, "id" | "position" | "kind" | "title" | "duration_seconds" | "notes" | "cells"> &
   Partial<Pick<RundownItem, "color" | "hard_start" | "title_row" | "floated" | "locked" | "hidden" | "target_seconds" | "hide_time" | "actual_seconds" | "actual_started_at" | "cell_styles">>;
@@ -18,7 +18,7 @@ export type EditorState = {
 
 export type ItemPatch = Partial<Pick<EditorItem, "position" | "kind" | "title" | "duration_seconds" | "notes" | "color" | "hard_start" | "title_row" | "floated" | "locked" | "hidden" | "target_seconds" | "hide_time" | "cell_styles">>;
 export type ColumnPatch = Partial<Pick<EditorColumn, "name" | "type" | "options" | "width" | "position" | "hidden">>;
-export type RundownPatch = Partial<Pick<EditorRundown, "name" | "scheduled_start" | "target_end" | "settings" | "is_template">>;
+export type RundownPatch = Partial<Pick<EditorRundown, "name" | "scheduled_start" | "target_end" | "settings">>;
 
 export type EditorAction =
   | { type: "rundown/patch"; patch: RundownPatch }

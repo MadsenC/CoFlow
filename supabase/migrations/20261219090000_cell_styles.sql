@@ -1,15 +1,10 @@
--- Batch 4 (editor side):
---   * rundown_items.cell_styles: per-cell fill color and alignment, keyed by "title", "notes" or a column id.
---   * rundowns.is_template: marks a rundown as a template that new rundowns can start from.
+-- Per-cell fill color and alignment, keyed by "title", "notes" or a column id.
 
 alter table public.rundown_items
   add column cell_styles jsonb not null default '{}'
     check (jsonb_typeof(cell_styles) = 'object' and pg_column_size(cell_styles) < 20000);
 
-alter table public.rundowns
-  add column is_template boolean not null default false;
-
--- Copies keep cell styles (column ids remapped) and are never templates themselves.
+-- Copies keep cell styles, with column ids remapped.
 create or replace function public.duplicate_rundown(src uuid, new_name text default null, target_project uuid default null)
 returns uuid language plpgsql security invoker set search_path = public as $$
 declare

@@ -579,10 +579,6 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     );
   }
 
-  function setTemplate(on: boolean) {
-    commit({ type: "rundown/patch", patch: { is_template: on } }, { type: "rundown/patch", patch: { is_template: !on } }, () => actions.updateRundown(rundown.id, { is_template: on }));
-  }
-
   function moveItem(from: number, to: number) {
     const position = positionForMove(items, from, to);
     if (position) patchItem(items[from]!, { position });
@@ -860,7 +856,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
           <ViewsMenu rundownId={rundown.id} editable={editable} onExport={(kind) => (kind === "csv" ? exportCsv : exportWord)(exportInput())} onImport={(f) => void importCsv(f)} />
-          <SettingsMenu settings={settings} editable={editable} loggedCount={loggedCount} isTemplate={rundown.is_template ?? false} onChange={patchSettings} onClearActuals={() => void clearActuals()} onTemplate={setTemplate} />
+          <SettingsMenu settings={settings} editable={editable} loggedCount={loggedCount} onChange={patchSettings} onClearActuals={() => void clearActuals()} />
           <ThemeToggle />
         </div>
       </header>
@@ -2155,18 +2151,14 @@ function SettingsMenu({
   settings,
   editable,
   loggedCount,
-  isTemplate,
   onChange,
   onClearActuals,
-  onTemplate,
 }: {
   settings: RundownSettings;
   editable: boolean;
   loggedCount: number;
-  isTemplate: boolean;
   onChange: (patch: Partial<RundownSettings>) => void;
   onClearActuals: () => void;
-  onTemplate: (on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -2213,10 +2205,6 @@ function SettingsMenu({
               className="w-20 rounded-md border border-line bg-bg px-2 py-0.5 text-right font-mono text-xs outline-none focus:border-accent"
             />
           </label>
-          <div className="my-1 h-px bg-line" />
-          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Template</div>
-          <Toggle label="Use as a template" on={isTemplate} onChange={() => editable && onTemplate(!isTemplate)} />
-          <p className="px-3 pb-1 text-xs text-muted">New rundowns in this workspace can start from a copy of it.</p>
           <div className="my-1 h-px bg-line" />
           <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Logged times</div>
           <p className="px-3 pb-1 text-xs text-muted">

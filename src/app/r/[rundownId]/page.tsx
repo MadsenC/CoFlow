@@ -9,7 +9,7 @@ export default async function RundownPage({ params }: PageProps<"/r/[rundownId]"
   const [{ data: rundown }, { data: columns }, { data: items }, { data: live }] = await Promise.all([
     supabase
       .from("rundowns")
-      .select("id, name, project_id, workspace_id, scheduled_start, target_end, status, settings, is_template")
+      .select("id, name, project_id, workspace_id, scheduled_start, target_end, status, settings")
       .eq("id", rundownId)
       .maybeSingle(),
     supabase.from("rundown_columns").select("id, name, type, options, width, position, hidden").eq("rundown_id", rundownId),
@@ -40,7 +40,6 @@ export default async function RundownPage({ params }: PageProps<"/r/[rundownId]"
           target_end: rundown.target_end,
           status: rundown.status,
           settings: rundown.settings,
-          is_template: rundown.is_template,
         },
         columns: columns ?? [],
         items: items ?? [],

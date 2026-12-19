@@ -66,8 +66,6 @@ export type Rundown = {
   status: RundownStatus;
   /** Display settings, see RundownSettings. */
   settings: Json;
-  /** New rundowns can start from a template. */
-  is_template: boolean;
   created_at: string;
   updated_at: string;
 };

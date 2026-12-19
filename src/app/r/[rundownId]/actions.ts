@@ -79,8 +79,7 @@ function cleanSettings(input: unknown): RundownSettings | null {
 }
 
 export async function updateRundown(id: string, input: RundownPatch): Promise<ActionResult> {
-  const patch = pick(input, ["name", "scheduled_start", "target_end", "settings", "is_template"] as const);
-  if (patch.is_template !== undefined && typeof patch.is_template !== "boolean") return { error: "Invalid template flag." };
+  const patch = pick(input, ["name", "scheduled_start", "target_end", "settings"] as const);
   if (patch.settings !== undefined) {
     const settings = cleanSettings(patch.settings);
     if (!settings) return { error: "Invalid settings." };
