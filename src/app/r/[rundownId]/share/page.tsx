@@ -36,7 +36,7 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
   if (!canEdit(role)) {
     return (
       <Page title={`Share “${rundown.name}”`} back={{ href: `/r/${rundownId}`, label: "Rundown" }}>
-        <p className="text-sm text-neutral-600">Only owners and editors can create guest links.</p>
+        <p className="text-sm text-muted">Only owners and editors can create guest links.</p>
       </Page>
     );
   }
@@ -46,7 +46,7 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
 
   return (
     <Page title={`Share “${rundown.name}”`} back={{ href: `/r/${rundownId}`, label: "Rundown" }} actions={<LiveNav rundownId={rundownId} current="share" />}>
-      <p className="mb-6 text-sm text-neutral-600">
+      <p className="mb-6 text-sm text-muted">
         Guest links open one read-only view of this rundown without an account. Anyone with the link can see it until you revoke it or it
         expires. Team members can follow live from{" "}
         <Link href={`/r/${rundownId}/call`} className="underline">
@@ -55,7 +55,7 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
         .
       </p>
 
-      <form action={createGuestLink.bind(null, rundownId)} className="mb-8 grid gap-3 rounded-lg border border-neutral-200 p-4 sm:grid-cols-[1fr_1fr_auto_auto]">
+      <form action={createGuestLink.bind(null, rundownId)} className="mb-8 grid gap-3 rounded-lg border border-line p-4 sm:grid-cols-[1fr_1fr_auto_auto]">
         <Input name="label" placeholder="Label, e.g. Stage manager" maxLength={80} />
         <Select name="view" defaultValue="follow" aria-label="View">
           {(Object.keys(VIEW_LABELS) as GuestView[]).map((v) => (
@@ -74,9 +74,9 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
       </form>
 
       {(links ?? []).length === 0 ? (
-        <p className="text-sm text-neutral-500">No guest links yet.</p>
+        <p className="text-sm text-muted">No guest links yet.</p>
       ) : (
-        <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+        <ul className="divide-y divide-line rounded-lg border border-line">
           {(links ?? []).map((link) => {
             const state = linkState(link, now);
             const path = `/g/${link.token}`;
@@ -84,18 +84,18 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
               <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">
-                    {link.label || "Untitled link"} <span className="text-sm font-normal text-neutral-500">· {link.view}</span>
+                    {link.label || "Untitled link"} <span className="text-sm font-normal text-muted">· {link.view}</span>
                   </p>
-                  <p className={`text-xs ${state.active ? "text-emerald-700" : "text-neutral-500"}`}>{state.label}</p>
+                  <p className={`text-xs ${state.active ? "text-ok" : "text-muted"}`}>{state.label}</p>
                 </div>
                 {state.active && (
                   <>
-                    <Link href={path} target="_blank" className="text-xs text-neutral-600 underline">
+                    <Link href={path} target="_blank" className="text-xs text-muted underline">
                       Open
                     </Link>
                     <CopyLinkButton path={path} />
                     <form action={revokeGuestLink.bind(null, link.id)}>
-                      <button type="submit" className="rounded-md border border-red-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50">
+                      <button type="submit" className="rounded-md border border-live px-2 py-1 text-xs text-live hover:bg-live/10">
                         Revoke
                       </button>
                     </form>
@@ -103,7 +103,7 @@ export default async function SharePage({ params }: PageProps<"/r/[rundownId]/sh
                 )}
                 {!state.active && (
                   <form action={deleteGuestLink.bind(null, link.id)}>
-                    <button type="submit" className="rounded-md border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-50">
+                    <button type="submit" className="rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-surface-3">
                       Delete
                     </button>
                   </form>

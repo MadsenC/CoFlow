@@ -8,11 +8,12 @@ import type { WorkspaceRole } from "@/lib/database.types";
 export async function createProject(workspaceId: string, formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   const eventDate = String(formData.get("event_date") ?? "") || null;
+  const venue = String(formData.get("venue") ?? "").trim() || null;
   if (!name) return;
   const { supabase } = await requireUser();
   const { data, error } = await supabase
     .from("projects")
-    .insert({ workspace_id: workspaceId, name, event_date: eventDate })
+    .insert({ workspace_id: workspaceId, name, event_date: eventDate, venue })
     .select("id")
     .single();
   if (error) throw new Error(error.message);

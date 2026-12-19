@@ -7,10 +7,11 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import * as actions from "@/app/r/[rundownId]/actions";
 import type { ActionResult } from "@/app/r/[rundownId]/actions";
-import { Button } from "@/components/ui";
+import { LiveNav } from "@/components/live/LiveNav";
+import { Button, buttonStyles } from "@/components/ui";
 import type { ColumnType, Json } from "@/lib/database.types";
 import { positionBetween } from "@/lib/ordering";
 import {
@@ -57,18 +58,12 @@ type Props = {
 
 type Undo = { label: string; run: () => void };
 
-const secondaryButton = "rounded-md bg-white px-3 py-2 text-sm font-medium text-neutral-900 ring-1 ring-neutral-300 hover:bg-neutral-50";
-
 // Pages other workstreams add under /r/[id]: show views, show calling and sharing.
 const VIEW_LINKS = [
-  ["follow", "Follow"],
-  ["timer", "Timer"],
-  ["display", "Display"],
-  ["print", "Print"],
-] as const;
-const EDITOR_LINKS = [
-  ["call", "Call show"],
-  ["share", "Share"],
+  ["follow", "Follow", "Read-only rundown that tracks the live cue"],
+  ["timer", "Speaker timer", "Big countdown for talent"],
+  ["display", "Display", "Now and next for confidence monitors"],
+  ["print", "Print / PDF", "Paper copy of the rundown"],
 ] as const;
 
 /** Current time, ticking every second while `active`. 0 until mounted (avoids hydration drift). */
@@ -92,7 +87,7 @@ function signed(seconds: number) {
 }
 
 function overUnderClass(seconds: number) {
-  return seconds > 0 ? "text-red-600" : seconds < 0 ? "text-emerald-600" : "text-neutral-900";
+  return seconds > 0 ? "text-live" : seconds < 0 ? "text-ok" : "text-fg";
 }
 
 export function RundownEditor({ initial, live, projectHref, projectName, timeZone, editable }: Props) {
@@ -116,6 +111,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
   const end = plannedEnd(items, start);
   const overUnder = plannedOverUnderSeconds(items, start, target);
   const liveOverUnder = liveNow ? liveOverUnderSeconds(items, liveNow, now) : null;
+  const overUnderValue = liveOverUnder ?? overUnder;
 
   useEffect(() => {
     const target = pendingFocus.current;
@@ -243,16 +239,18 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
   }
 
   const rowProps = { visibleColumns, editable, timeZone, liveItemId: liveNow?.current_item_id ?? null, segments, patchItem, setCell, insertItem, deleteItem };
-  let itemNumber = 0;
+  const numbers = rowNumbers(items);
 
   return (
-    <main className="w-full px-6 py-6">
-      <Link href={projectHref} className="text-sm text-neutral-500 hover:text-neutral-900">
-        ← {projectName}
-      </Link>
-
-      <header className="mt-2 mb-4 flex flex-wrap items-end justify-between gap-4">
+    <div className="flex h-dvh flex-col overflow-hidden">
+      <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-surface px-4">
+        <Link href={projectHref} aria-label={`Back to ${projectName}`} className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-strong text-muted hover:border-accent hover:text-accent">
+          ←
+        </Link>
         <div className="min-w-0 flex-1">
+          <Link href={projectHref} className="block truncate text-xs text-muted hover:text-fg">
+            {projectName}
+          </Link>
           <input
             key={rundown.name}
             aria-label="Rundown name"
@@ -270,64 +268,87 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
                 );
             }}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            className="w-full rounded-md bg-transparent px-1 text-2xl font-semibold tracking-tight outline-none focus:ring-2 focus:ring-blue-500"
+            className="-ml-1 w-full max-w-xl truncate rounded bg-transparent px-1 font-semibold text-accent outline-none focus:ring-2 focus:ring-accent/40"
           />
-          <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-            <TimeField label="Scheduled start" value={rundown.scheduled_start} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("scheduled_start", v)} />
-            <TimeField label="Target end" value={rundown.target_end} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("target_end", v)} />
-            <span className="text-xs text-neutral-500">Times in {timeZone}</span>
-          </div>
         </div>
 
-        <dl className="flex gap-6 text-sm">
-          <Stat label="Runtime" value={formatDuration(total)} />
-          <Stat label="Planned end" value={end == null ? "—" : formatClock(end, timeZone)} />
-          <Stat
-            label="Over/under"
-            value={overUnder == null ? "—" : signed(overUnder)}
-            className={overUnder == null ? "" : overUnderClass(overUnder)}
-            title={overUnder == null ? "Set a scheduled start and target end" : "Planned end minus target end"}
-          />
-          {liveOverUnder != null && <Stat label="Live" value={signed(liveOverUnder)} className={overUnderClass(liveOverUnder)} />}
+        <dl className="hidden items-center gap-6 lg:flex">
+          <HeaderStat label="Planned">
+            <dl className="grid grid-cols-[auto_auto] gap-x-2 font-mono text-[11px] leading-tight tabular-nums">
+              <dt className="text-muted">Start</dt>
+              <dd>{start == null ? "—" : formatClock(start, timeZone)}</dd>
+              <dt className="text-muted">Dur</dt>
+              <dd>{formatDuration(total)}</dd>
+              <dt className="text-muted">End</dt>
+              <dd>{end == null ? "—" : formatClock(end, timeZone)}</dd>
+            </dl>
+          </HeaderStat>
+          <HeaderStat label={liveOverUnder != null ? "Over / under (live)" : "Over / under"} title={overUnder == null ? "Set a scheduled start and target end" : "Planned end minus target end"}>
+            <span className={`font-mono text-lg font-semibold tabular-nums ${overUnderValue == null ? "text-muted" : overUnderClass(overUnderValue)}`}>
+              {overUnderValue == null ? "—" : signed(overUnderValue)}
+            </span>
+          </HeaderStat>
+          <HeaderStat label="Time of day">
+            <TimeOfDay timeZone={timeZone} />
+          </HeaderStat>
         </dl>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
+          <details className="relative">
+            <summary className={`${buttonStyles.secondary} cursor-pointer list-none`}>Views ▾</summary>
+            <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-2xl shadow-black/50">
+              {VIEW_LINKS.map(([path, label, hint]) => (
+                <Link key={path} href={`/r/${rundown.id}/${path}`} className="block rounded-md px-3 py-2 hover:bg-surface-3">
+                  <span className="block text-sm">{label}</span>
+                  <span className="block text-xs text-muted">{hint}</span>
+                </Link>
+              ))}
+            </div>
+          </details>
+          <button type="button" onClick={() => setShowColumns((s) => !s)} aria-expanded={showColumns} className={buttonStyles.secondary}>
+            Columns
+          </button>
+        </div>
       </header>
 
-      <div className="mb-3 flex items-center gap-2">
-        <button type="button" onClick={() => setShowColumns((s) => !s)} aria-expanded={showColumns} className={secondaryButton}>
-          Columns
-        </button>
-        {!editable && <span className="text-sm text-neutral-500">View only</span>}
-        <nav aria-label="Rundown pages" className="ml-auto flex flex-wrap gap-1 text-sm">
-          {(editable ? [...VIEW_LINKS, ...EDITOR_LINKS] : VIEW_LINKS).map(([path, label]) => (
-            <Link key={path} href={`/r/${rundown.id}/${path}`} className="rounded-md px-2 py-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900">
-              {label}
-            </Link>
-          ))}
-        </nav>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-bg px-4 py-2 text-sm">
+        <TimeField label="Start" value={rundown.scheduled_start} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("scheduled_start", v)} />
+        <TimeField label="Target end" value={rundown.target_end} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("target_end", v)} />
+        <span className="text-xs text-faint">{timeZone}</span>
+        {(error || undo) && (
+          <div role="status" className="flex items-center gap-2">
+            {error && <span className="rounded-md bg-live/10 px-3 py-1 text-live">{error}</span>}
+            {undo && (
+              <span className="rounded-md bg-surface-3 px-3 py-1">
+                {undo.label}{" "}
+                <button
+                  className="font-medium text-accent hover:underline"
+                  onClick={() => {
+                    undo.run();
+                    setUndo(null);
+                  }}
+                >
+                  Undo
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+        {editable && (
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="secondary" className="py-1.5" onClick={() => insertItem(items.length - 1, "header")}>
+              + Segment
+            </Button>
+            <Button type="button" className="py-1.5" onClick={() => insertItem(items.length - 1, "item")}>
+              + Item
+            </Button>
+          </div>
+        )}
       </div>
 
-      {(error || undo) && (
-        <div role="status" className="mb-3 flex items-center gap-3 text-sm">
-          {error && <span className="rounded-md bg-red-50 px-3 py-1.5 text-red-700">{error}</span>}
-          {undo && (
-            <span className="rounded-md bg-neutral-100 px-3 py-1.5">
-              {undo.label}{" "}
-              <button
-                className="font-medium underline"
-                onClick={() => {
-                  undo.run();
-                  setUndo(null);
-                }}
-              >
-                Undo
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-
       {showColumns && (
-        <div className="fixed top-20 right-6 z-30">
+        <div className="fixed top-28 right-4 z-30">
           <ColumnManager
             columns={columns}
             editable={editable}
@@ -340,14 +361,14 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-neutral-200">
+      <div className="min-h-0 flex-1 overflow-auto">
         <DndContext id="rundown-rows" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
-          <table className="w-full table-fixed border-collapse text-sm">
+          <table className="w-full min-w-max table-fixed border-separate border-spacing-0 text-sm">
             <colgroup>
-              <col className="w-8" />
-              <col className="w-10" />
+              <col className="w-7" />
+              <col className="w-14" />
               <col className="w-28" />
-              <col className="w-72" />
+              <col className="w-80" />
               <col className="w-24" />
               {visibleColumns.map((c) => (
                 <col key={c.id} style={{ width: c.width }} />
@@ -355,55 +376,88 @@ export function RundownEditor({ initial, live, projectHref, projectName, timeZon
               <col className="w-64" />
               <col className="w-24" />
             </colgroup>
-            <thead className="bg-neutral-50 text-left text-xs font-medium tracking-wide text-neutral-500 uppercase">
-              <tr className="border-b border-neutral-200">
+            <thead className="sticky top-0 z-20 bg-surface text-left text-xs font-medium text-muted">
+              <tr className="[&>th]:border-b [&>th]:border-line-strong [&>th]:px-2 [&>th]:py-2.5">
                 <th />
-                <th className="px-2 py-2">#</th>
-                <th className="px-2 py-2">Start</th>
-                <th className="px-2 py-2">Title</th>
-                <th className="px-2 py-2">Duration</th>
+                <th />
+                <th>
+                  <ColIcon>◷</ColIcon>Start
+                </th>
+                <th>
+                  <ColIcon>≡</ColIcon>Title
+                </th>
+                <th>
+                  <ColIcon>⏱</ColIcon>Duration
+                </th>
                 {visibleColumns.map((c) => (
-                  <th key={c.id} className="truncate px-2 py-2" title={c.name}>
+                  <th key={c.id} className="truncate" title={c.name}>
+                    <ColIcon>{COLUMN_ICONS[c.type] ?? "≡"}</ColIcon>
                     {c.name}
                   </th>
                 ))}
-                <th className="px-2 py-2">Notes</th>
+                <th>
+                  <ColIcon>✎</ColIcon>Notes
+                </th>
                 <th />
               </tr>
             </thead>
             <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
               <tbody>
                 {items.map((item, index) => (
-                  <Row key={item.id} item={item} index={index} number={item.kind === "item" ? ++itemNumber : null} timing={timings[index]} {...rowProps} />
+                  <Row key={item.id} item={item} index={index} number={numbers[index]!} timing={timings[index]} {...rowProps} />
                 ))}
               </tbody>
             </SortableContext>
           </table>
         </DndContext>
-        {items.length === 0 && <p className="px-4 py-6 text-sm text-neutral-500">No rows yet. Add an item or a segment header to start the show.</p>}
+        {items.length === 0 && (
+          <div className="mx-auto mt-16 max-w-md text-center">
+            <h2 className="text-lg font-semibold">An empty rundown</h2>
+            <p className="mt-1 text-sm text-muted">Add a segment for each block of the show, then items inside it. Durations add up and start times fill in automatically.</p>
+          </div>
+        )}
       </div>
-
-      {editable && (
-        <div className="mt-3 flex gap-2">
-          <Button type="button" onClick={() => insertItem(items.length - 1, "item")}>
-            + Item
-          </Button>
-          <button type="button" onClick={() => insertItem(items.length - 1, "header")} className={secondaryButton}>
-            + Segment header
-          </button>
-        </div>
-      )}
-    </main>
+    </div>
   );
 }
 
-function Stat({ label, value, className = "", title }: { label: string; value: string; className?: string; title?: string }) {
+/** Row labels like Shoflo-style outlines: segments are 1, 2, 3; items inside them 2.1, 2.2. */
+function rowNumbers(items: EditorItem[]): string[] {
+  let segment = 0;
+  let inSegment = 0;
+  return items.map((item) => {
+    if (item.kind === "header") {
+      segment += 1;
+      inSegment = 0;
+      return String(segment);
+    }
+    inSegment += 1;
+    return segment ? `${segment}.${inSegment}` : String(inSegment);
+  });
+}
+
+const COLUMN_ICONS: Partial<Record<ColumnType, string>> = { text: "≡", number: "#", dropdown: "▾", time: "◷" };
+
+function ColIcon({ children }: { children: string }) {
   return (
-    <div title={title}>
-      <dt className="text-xs text-neutral-500">{label}</dt>
-      <dd className={`font-mono text-lg tabular-nums ${className}`}>{value}</dd>
+    <span className="mr-1.5 inline-block w-3 text-center text-faint" aria-hidden>
+      {children}
+    </span>
+  );
+}
+
+function HeaderStat({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+  return (
+    <div title={title} className="border-l border-line pl-4 first:border-l-0">
+      <dt className="text-[10px] font-semibold tracking-widest text-faint uppercase">{label}</dt>
+      <dd className="mt-0.5">{children}</dd>
     </div>
   );
+}
+
+function TimeOfDay({ timeZone }: { timeZone: string }) {
+  const now = useNow(true);
+  return <span className="font-mono text-lg font-semibold tabular-nums">{now ? new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(now) : "--:--:--"}</span>;
 }
 
 function TimeField({
@@ -422,14 +476,14 @@ function TimeField({
   const local = value ? utcToZonedInput(Date.parse(value), timeZone) : "";
   return (
     <label className="flex items-center gap-2">
-      <span className="text-neutral-500">{label}</span>
+      <span className="text-xs text-muted">{label}</span>
       <input
         key={local}
         type="datetime-local"
         defaultValue={local}
         disabled={disabled}
         onBlur={(e) => e.target.value !== local && onCommit(e.target.value)}
-        className="rounded-md border border-neutral-300 px-2 py-1"
+        className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-fg focus:border-accent focus:outline-none"
       />
     </label>
   );
@@ -438,7 +492,7 @@ function TimeField({
 type RowProps = {
   item: EditorItem;
   index: number;
-  number: number | null;
+  number: string;
   timing: ItemTiming;
   visibleColumns: EditorColumn[];
   editable: boolean;
@@ -463,7 +517,7 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
     <tr
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`group border-b border-neutral-100 align-top ${isHeader ? "bg-neutral-100 font-semibold" : isLive ? "bg-amber-50" : "bg-white"} ${isDragging ? "relative z-10 shadow-lg" : ""}`}
+      className={`group [&>td]:border-b ${isHeader ? "align-middle bg-surface-3 [&>td]:border-line-strong" : isLive ? "align-top bg-live/10 [&>td]:border-live/30" : "align-top bg-bg hover:bg-surface/60 [&>td]:border-line"} ${isDragging ? "relative z-10 shadow-2xl shadow-black/60" : ""}`}
     >
       <td className="px-1 py-1.5 text-center">
         {editable && (
@@ -472,23 +526,29 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
             {...attributes}
             {...listeners}
             aria-label={`Move ${label}`}
-            className="cursor-grab touch-none text-neutral-300 group-hover:text-neutral-500"
+            className="cursor-grab touch-none text-transparent group-hover:text-faint hover:!text-accent"
           >
             ⠿
           </button>
         )}
       </td>
-      <td className="px-2 py-1.5 font-mono text-xs text-neutral-400 tabular-nums">{number ?? ""}</td>
-      <td className="px-2 py-1.5 font-mono text-xs tabular-nums">
+      <td className={`relative px-2 font-semibold tabular-nums ${isHeader ? "py-2.5 text-base text-accent" : "py-1.5 text-sm text-muted"}`}>
+        {isLive && <span className="absolute inset-y-0 left-0 w-1 bg-live" aria-hidden />}
+        {number}
+      </td>
+      <td className={`px-2 font-mono text-xs tabular-nums ${isHeader ? "py-3 text-muted" : "py-2"}`}>
         {timing.plannedStart == null ? (
-          <span className="text-neutral-500" title="Offset from show start">
+          <span className="text-muted" title="Offset from show start">
             +{formatDuration(timing.offsetSeconds)}
           </span>
         ) : (
           formatClock(timing.plannedStart, timeZone)
         )}
+        {isHeader && timing.plannedStart != null && (
+          <div className="text-faint">→ {formatClock(timing.plannedStart + (segments.get(item.id) ?? 0) * 1000, timeZone)}</div>
+        )}
         {showProjected && (
-          <div className={timing.projectedStart! > timing.plannedStart! ? "text-red-600" : "text-emerald-600"} title="Projected start">
+          <div className={timing.projectedStart! > timing.plannedStart! ? "text-live" : "text-ok"} title="Projected start">
             {formatClock(timing.projectedStart!, timeZone)}
           </div>
         )}
@@ -501,13 +561,15 @@ function Row({ item, index, number, timing, visibleColumns, editable, timeZone, 
           label={`Title of ${label}`}
           placeholder={isHeader ? "Segment" : "Untitled"}
           disabled={!editable}
+          className={isHeader ? "text-base font-bold tracking-wide uppercase" : ""}
           onCommit={(title) => patchItem(item, { title })}
         />
       </td>
       <td className="font-mono tabular-nums">
         {isHeader ? (
-          <span className="block px-2 py-1.5 text-xs font-normal text-neutral-500" title="Segment total">
-            {formatDuration(segments.get(item.id) ?? 0)}
+          <span className="m-1.5 inline-flex flex-col rounded-md bg-bg/60 px-2 py-0.5 text-center" title="Segment total">
+            <span className="text-[9px] font-semibold tracking-widest text-faint uppercase">Total</span>
+            <span className="text-xs font-semibold">{formatDuration(segments.get(item.id) ?? 0)}</span>
           </span>
         ) : (
           <TextCell
@@ -560,7 +622,7 @@ function RowButton({ label, onClick, danger, children }: { label: string; onClic
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`rounded px-1.5 text-neutral-400 hover:bg-neutral-100 ${danger ? "hover:text-red-600" : "hover:text-neutral-900"}`}
+      className={`rounded px-1.5 text-faint hover:bg-surface-3 ${danger ? "hover:text-live" : "hover:text-fg"}`}
     >
       {children}
     </button>

@@ -24,8 +24,8 @@ export default async function MembersPage({ params }: PageProps<"/w/[workspaceId
   };
 
   return (
-    <Page title="Members" back={{ href: `/w/${workspaceId}`, label: "Projects" }}>
-      <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+    <Page title="Members" back={{ href: `/w/${workspaceId}`, label: "Workspace" }}>
+      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
         {(members ?? []).map((m) => (
           <li key={m.user_id} className="flex items-center justify-between gap-3 px-4 py-3">
             <span>{nameOf(m.user_id)}{m.user_id === userId && " (you)"}</span>
@@ -35,19 +35,19 @@ export default async function MembersPage({ params }: PageProps<"/w/[workspaceId
                   <Select name="role" defaultValue={m.role}>
                     {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                   </Select>
-                  <Button type="submit" className="bg-neutral-600">Save</Button>
+                  <Button type="submit" variant="secondary">Save</Button>
                 </form>
                 <form action={removeMember.bind(null, workspaceId, m.user_id)}>
-                  <button className="text-sm text-red-600 underline">Remove</button>
+                  <button className="text-sm text-live hover:underline">Remove</button>
                 </form>
               </div>
             ) : (
-              <span className="text-sm text-neutral-500">{m.role}</span>
+              <span className="text-sm text-muted">{m.role}</span>
             )}
           </li>
         ))}
         {(invites ?? []).map((i) => (
-          <li key={i.id} className="flex items-center justify-between px-4 py-3 text-neutral-500">
+          <li key={i.id} className="flex items-center justify-between px-4 py-3 text-muted">
             <span>{i.email} (invited)</span>
             <span className="text-sm">{i.role}</span>
           </li>

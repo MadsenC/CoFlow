@@ -45,14 +45,14 @@ export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onM
   }
 
   return (
-    <aside aria-label="Columns" className="w-full max-w-md rounded-lg border border-neutral-200 bg-white p-4 shadow-lg">
+    <aside aria-label="Columns" className="w-full max-w-md rounded-lg border border-line bg-surface p-4 shadow-lg">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-semibold">Columns</h2>
-        <button onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-900">
+        <button onClick={onClose} className="text-sm text-muted hover:text-fg">
           Close
         </button>
       </div>
-      <p className="mb-3 text-xs text-neutral-500">Title, duration, start and notes are built in. Drag to reorder.</p>
+      <p className="mb-3 text-xs text-muted">Title, duration, start and notes are built in. Drag to reorder.</p>
 
       <DndContext id="rundown-columns" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
         <SortableContext items={columns.map((c) => c.id)} strategy={verticalListSortingStrategy}>
@@ -63,11 +63,11 @@ export function ColumnManager({ columns, editable, onAdd, onPatch, onDelete, onM
           </ul>
         </SortableContext>
       </DndContext>
-      {columns.length === 0 && <p className="text-sm text-neutral-500">No custom columns yet.</p>}
+      {columns.length === 0 && <p className="text-sm text-muted">No custom columns yet.</p>}
 
       {editable && (
         <form
-          className="mt-4 flex gap-2 border-t border-neutral-200 pt-4"
+          className="mt-4 flex gap-2 border-t border-line pt-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
@@ -111,7 +111,7 @@ function ColumnRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`rounded-md border border-neutral-200 bg-white p-2 ${isDragging ? "relative z-10 shadow-md" : ""}`}
+      className={`rounded-md border border-line bg-surface p-2 ${isDragging ? "relative z-10 shadow-md" : ""}`}
     >
       <div className="flex items-center gap-2">
         {editable && (
@@ -120,7 +120,7 @@ function ColumnRow({
             {...attributes}
             {...listeners}
             aria-label={`Reorder ${column.name}`}
-            className="cursor-grab touch-none px-1 text-neutral-400 hover:text-neutral-700"
+            className="cursor-grab touch-none px-1 text-faint hover:text-fg"
           >
             ⠿
           </button>
@@ -151,7 +151,7 @@ function ColumnRow({
             </option>
           ))}
         </Select>
-        <label className="flex items-center gap-1 text-xs text-neutral-600">
+        <label className="flex items-center gap-1 text-xs text-muted">
           <input
             type="checkbox"
             checked={!column.hidden}
@@ -164,7 +164,7 @@ function ColumnRow({
           <button
             onClick={() => onDelete(column)}
             aria-label={`Delete ${column.name}`}
-            className="px-1 text-neutral-400 hover:text-red-600"
+            className="px-1 text-faint hover:text-live"
           >
             ✕
           </button>

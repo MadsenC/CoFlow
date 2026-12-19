@@ -7,7 +7,7 @@ import { formatDuration } from "@/lib/timing";
 export const phaseText: Record<TimerPhase, string> = {
   normal: "text-white",
   warning: "text-amber-400",
-  over: "text-red-500",
+  over: "text-live",
 };
 
 /** Big countdown digits for the current item. */
