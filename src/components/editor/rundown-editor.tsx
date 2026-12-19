@@ -6,7 +6,7 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import * as actions from "@/app/r/[rundownId]/actions";
 import type { ActionResult } from "@/app/r/[rundownId]/actions";
 import { LiveNav } from "@/components/live/LiveNav";
@@ -25,6 +25,7 @@ import {
   totalDurationSeconds,
   utcToZonedInput,
   zonedInputToUtc,
+  type ItemTiming,
   type LiveState,
 } from "@/lib/timing";
 import { TEXT_COLOR_HEX } from "@/components/RichText";
@@ -32,7 +33,7 @@ import { TEXT_COLORS, plainText, type Format, type TextColor } from "@/lib/rich-
 import { activeRichCell, focusCell, formatTextarea } from "./cells";
 import { ColumnManager } from "./column-manager";
 import { verticalOnly } from "./dnd";
-import { Popover, Row, RowActionsMenu, type RowActions } from "./editor-row";
+import { CardGap, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
 import {
   cellsOf,
   editorReducer,
@@ -141,6 +142,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   const [view, setView] = useStored<PersonalView>(`coflow:view:${rundown.id}`, { hiddenColumns: [], hideHiddenRows: false });
   const [collapsedList, setCollapsedList] = useStored<string[]>(`coflow:collapsed:${rundown.id}`, []);
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
+  const [outlineOpen, setOutlineOpen] = useStored<boolean>("coflow:outline", true);
 
   const visibleColumns = columns.filter((c) => !c.hidden && !view.hiddenColumns.includes(c.id));
   const start = rundown.scheduled_start ? Date.parse(rundown.scheduled_start) : null;
@@ -180,6 +182,41 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     });
     return out;
   }, [items, collapsed, view.hideHiddenRows, q]);
+  // Per row: its segment's color, the longest item there (for the length bars) and, on segments, how many rows sit inside.
+  const groups = useMemo(() => {
+    const color: string[] = [];
+    const share: (number | null)[] = [];
+    const children = new Map<string, string[]>();
+    let start = 0;
+    const flush = (endExclusive: number) => {
+      const head = items[start];
+      const seg = head?.kind === "header" && !head.title_row ? head : null;
+      const hex = seg?.color ? ROW_COLORS[seg.color].hex : "var(--faint)";
+      let max = 0;
+      for (let i = start; i < endExclusive; i++) if (items[i]!.kind === "item" && !items[i]!.floated) max = Math.max(max, items[i]!.duration_seconds);
+      for (let i = start; i < endExclusive; i++) {
+        const it = items[i]!;
+        color[i] = hex;
+        share[i] = it.kind === "item" && !it.floated && max > 0 ? it.duration_seconds / max : null;
+      }
+      if (seg) children.set(seg.id, items.slice(start + 1, endExclusive).map((x) => x.id));
+    };
+    items.forEach((item, i) => {
+      if (item.kind === "header" && i > start) {
+        flush(i);
+        start = i;
+      } else if (item.kind === "header") start = i;
+      if (item.kind === "header" && item.title_row) {
+        flush(i + 1);
+        start = i + 1;
+      }
+    });
+    flush(items.length);
+    return { color, share, children };
+  }, [items]);
+  const segmentIds = useMemo(() => items.filter((i) => i.kind === "header" && !i.title_row).map((i) => i.id), [items]);
+  const allCollapsed = segmentIds.length > 0 && segmentIds.every((id) => collapsed.has(id));
+
   const matchCount = q ? shown.filter((i) => rowText(items[i]!).includes(q)).length : 0;
 
   const selectedIndex = selectedId ? items.findIndex((i) => i.id === selectedId) : -1;
@@ -419,10 +456,26 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   }
 
   function toggleCollapse(id: string) {
-    setCollapsedList(collapsed.has(id) ? collapsedList.filter((x) => x !== id) : [...collapsedList, id]);
+    if (collapsed.has(id)) {
+      setCollapsedList(collapsedList.filter((x) => x !== id));
+      (groups.children.get(id) ?? []).forEach(markFresh);
+    } else setCollapsedList([...collapsedList, id]);
   }
 
-  const headerCell = "border-b border-line-strong bg-surface px-2 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted";
+  function setAllCollapsed(close: boolean) {
+    setCollapsedList(close ? segmentIds : []);
+  }
+
+  /** Scroll a segment into view from the outline, opening it if it was collapsed. */
+  function jumpTo(id: string) {
+    if (collapsed.has(id)) toggleCollapse(id);
+    setSelectedId(id);
+    requestAnimationFrame(() => document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  const colSpan = visibleColumns.length + 6;
+
+  const headerCell = "bg-surface px-2 pt-2 pb-2.5 text-left text-xs font-medium whitespace-nowrap text-muted";
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
@@ -528,6 +581,20 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         )}
 
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={outlineOpen}
+            onClick={() => setOutlineOpen(!outlineOpen)}
+            className={`${buttonStyles.secondary} hidden rounded-full lg:inline-flex`}
+            title={outlineOpen ? "Hide the outline" : "Show the outline"}
+          >
+            <SidebarIcon /> Outline
+          </button>
+          {segmentIds.length > 0 && (
+            <button type="button" className={`${buttonStyles.secondary} rounded-full`} onClick={() => setAllCollapsed(!allCollapsed)}>
+              <CollapseIcon open={allCollapsed} /> {allCollapsed ? "Expand all" : "Collapse all"}
+            </button>
+          )}
           <PersonalViewMenu
             columns={columns.filter((c) => !c.hidden)}
             view={view}
@@ -554,8 +621,24 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
       )}
 
       {/* Grid */}
-      <div className="min-h-0 flex-1 p-3">
-        <div className="h-full overflow-auto rounded-2xl border border-line bg-bg shadow-sm shadow-black/5">
+      <div className="flex min-h-0 flex-1 gap-4 px-4 pt-2">
+        {outlineOpen && items.length > 0 && (
+          <Outline
+            items={items}
+            numbers={numbers}
+            timings={timings}
+            segments={segments}
+            colors={groups.color}
+            collapsed={collapsed}
+            selectedId={selectedId}
+            liveIndex={liveNow ? items.findIndex((i) => i.id === liveNow.current_item_id) : -1}
+            total={total}
+            timeZone={timeZone}
+            onJump={jumpTo}
+            onToggle={toggleCollapse}
+          />
+        )}
+        <div className="h-full min-w-0 flex-1 overflow-auto pb-10">
           <DndContext id="rundown-rows" sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
             <table className="w-full min-w-max table-fixed border-separate border-spacing-0 text-sm">
               <colgroup>
@@ -572,7 +655,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               <thead className="sticky top-0 z-20">
                 <tr>
                   <th className={`${headerCell} sticky left-0 z-10`} aria-label="Number" />
-                  <th className={`${headerCell} sticky left-16 z-10 shadow-[1px_0_0_var(--line)]`}>
+                  <th className={`${headerCell} sticky left-16 z-10`}>
                     <ColIcon>≡</ColIcon>Item
                   </th>
                   <th className={headerCell}>
@@ -595,12 +678,19 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               </thead>
               <SortableContext items={shown.map((i) => items[i]!.id)} strategy={verticalListSortingStrategy}>
                 <tbody>
-                  {shown.map((index) => {
+                  {shown.map((index, k) => {
                     const item = items[index]!;
                     const isSegment = item.kind === "header" && !item.title_row;
+                    const prev = k > 0 ? items[shown[k - 1]!]! : null;
+                    const next = k < shown.length - 1 ? items[shown[k + 1]!]! : null;
+                    const cardTop = !prev || item.kind === "header" || Boolean(prev.title_row);
+                    const cardBottom = !next || next.kind === "header" || Boolean(item.title_row);
+                    const gap = item.kind === "item" && !item.floated && item.hard_start != null ? timings[index]?.gapSeconds : null;
                     return (
+                      <Fragment key={item.id}>
+                      {cardTop && k > 0 && <CardGap colSpan={colSpan} />}
+                      {gap != null && gap !== 0 && !cardTop && <GapRow seconds={gap} colSpan={colSpan} />}
                       <Row
-                        key={item.id}
                         item={item}
                         index={index}
                         number={numbers[index]!}
@@ -613,12 +703,18 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
                         selected={item.id === selectedId}
                         fresh={fresh.has(item.id)}
                         collapsed={isSegment ? collapsed.has(item.id) : null}
+                        hiddenCount={isSegment ? (groups.children.get(item.id)?.length ?? 0) : 0}
+                        cardTop={cardTop}
+                        cardBottom={cardBottom}
+                        lengthShare={groups.share[index] ?? null}
+                        barColor={groups.color[index] ?? "var(--faint)"}
                         onToggleCollapse={() => toggleCollapse(item.id)}
                         onSelect={() => setSelectedId(item.id)}
                         patchItem={patchItem}
                         setCell={setCell}
                         actions={rowActions(item, index)}
                       />
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -682,7 +778,7 @@ function ColIcon({ children }: { children: string }) {
 
 function HeaderStat({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col justify-center border-l border-line px-5 first:border-l-0">
+    <div className="flex flex-col justify-center border-l border-line px-4 first:border-l-0">
       <dt className="text-[10px] font-semibold tracking-widest text-faint uppercase">{label}</dt>
       <dd className="mt-0.5">{children}</dd>
     </div>
@@ -972,5 +1068,120 @@ function ColorPicker({ kind, disabled, onPick }: { kind: "color" | "highlight"; 
         </div>
       </Popover>
     </>
+  );
+}
+
+/** Left rail: every title row and segment with its start, for jumping around a long show. */
+function Outline({
+  items,
+  numbers,
+  timings,
+  segments,
+  colors,
+  collapsed,
+  selectedId,
+  liveIndex,
+  total,
+  timeZone,
+  onJump,
+  onToggle,
+}: {
+  items: EditorItem[];
+  numbers: string[];
+  timings: ItemTiming[];
+  segments: Map<string, number>;
+  colors: string[];
+  collapsed: ReadonlySet<string>;
+  selectedId: string | null;
+  liveIndex: number;
+  total: number;
+  timeZone: string;
+  onJump: (id: string) => void;
+  onToggle: (id: string) => void;
+}) {
+  // The segment the live cue sits in, so the outline can mark it.
+  let liveSegment: string | null = null;
+  for (let i = liveIndex; i >= 0; i--) {
+    if (items[i]?.kind === "header") {
+      liveSegment = items[i]!.id;
+      break;
+    }
+  }
+  const liveOffset = liveIndex >= 0 ? (timings[liveIndex]?.offsetSeconds ?? 0) : null;
+  const heads = items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === "header");
+  return (
+    <nav aria-label="Outline" className="hidden h-full w-60 shrink-0 animate-fade-in flex-col gap-1 overflow-y-auto pt-1 pb-6 lg:flex">
+      <div className="px-2.5 pb-1.5 text-xs font-medium text-muted">Outline</div>
+      {heads.length === 0 && <p className="px-2.5 text-xs text-faint">Add segments to see them here.</p>}
+      {heads.map(({ item, index }) => {
+        const isTitle = Boolean(item.title_row);
+        const start = timings[index]?.plannedStart;
+        const isCollapsed = collapsed.has(item.id);
+        return (
+          <div
+            key={item.id}
+            className={`group/o flex items-center rounded-xl transition-colors ${item.id === selectedId ? "bg-bg shadow-sm shadow-black/10 ring-1 ring-line" : "hover:bg-surface-2"}`}
+          >
+            <button type="button" onClick={() => onJump(item.id)} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-sm">
+              {isTitle ? (
+                <span className="size-2.5 shrink-0 rounded-full bg-fg" aria-hidden />
+              ) : (
+                <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: colors[index] }} aria-hidden />
+              )}
+              <span className={`min-w-0 flex-1 truncate ${isTitle ? "font-semibold" : ""}`}>
+                <span className="mr-1.5 font-mono text-xs text-faint">{numbers[index]}</span>
+                {plainText(item.title) || (isTitle ? "Title" : "Segment")}
+              </span>
+              {item.id === liveSegment && <span className="size-2 shrink-0 animate-pulse rounded-full bg-live" title="On now" />}
+              <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
+                {start != null ? formatClock(start, timeZone, false) : segments.has(item.id) ? formatDuration(segments.get(item.id)!) : ""}
+              </span>
+            </button>
+            {!isTitle && (
+              <button
+                type="button"
+                onClick={() => onToggle(item.id)}
+                aria-label={isCollapsed ? "Expand segment" : "Collapse segment"}
+                aria-expanded={!isCollapsed}
+                className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 transition group-hover/o:opacity-100 hover:bg-surface-3 focus-visible:opacity-100 aria-[expanded=false]:opacity-100"
+              >
+                <svg viewBox="0 0 16 16" className="size-3 transition-transform duration-200" style={{ transform: isCollapsed ? "rotate(-90deg)" : undefined }} aria-hidden>
+                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <div className="mt-4 rounded-2xl border border-line bg-bg p-3.5">
+        <div className="text-xs text-muted">{liveOffset != null ? "Show progress" : "Planned runtime"}</div>
+        <div className="mt-1 font-mono text-lg font-semibold tabular-nums">
+          {liveOffset != null ? formatDuration(liveOffset) : formatDuration(total)}
+          {liveOffset != null && <span className="ml-1.5 text-xs font-normal text-muted">of {formatDuration(total)}</span>}
+        </div>
+        {liveOffset != null && total > 0 && (
+          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface-3">
+            <div className="h-full rounded-full bg-fg transition-[width] duration-500" style={{ width: `${Math.min(100, (liveOffset / total) * 100)}%` }} />
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+function SidebarIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M6 3v10" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function CollapseIcon({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" className="mr-1.5 size-3.5" aria-hidden>
+      <path d={open ? "M4 6l4-3 4 3M4 10l4 3 4-3" : "M4 3l4 3 4-3M4 13l4-3 4 3"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }

@@ -26,12 +26,13 @@ function rowStyle(item: EditorItem, selected: boolean, isLive: boolean): CSSProp
   const color = item.color ? ROW_COLORS[item.color] : null;
   let bg: string;
   let fg: string | undefined;
-  if (isBand && color) {
-    bg = color.hex;
-    fg = color.ink;
-  } else if (isBand && item.title_row) {
+  if (isBand && item.title_row) {
     bg = "var(--fg)";
     fg = "var(--bg)";
+  } else if (isBand && color) {
+    // Segments get a soft tint of their color with readable, darker ink.
+    bg = `color-mix(in oklab, ${color.hex} 14%, var(--bg))`;
+    fg = `color-mix(in oklab, ${color.hex} 62%, var(--fg))`;
   } else if (isBand) {
     bg = "var(--surface-2)";
   } else if (color) {
@@ -40,7 +41,7 @@ function rowStyle(item: EditorItem, selected: boolean, isLive: boolean): CSSProp
     bg = "var(--bg)";
   }
   if (isLive) bg = `color-mix(in oklab, var(--live) 16%, ${bg})`;
-  if (selected) bg = `color-mix(in oklab, var(--accent) ${isBand && (color || item.title_row) ? 22 : 12}%, ${bg})`;
+  if (selected) bg = `color-mix(in oklab, var(--accent) ${isBand && item.title_row ? 22 : 12}%, ${bg})`;
   return { "--row-bg": bg, color: fg } as CSSProperties;
 }
 
@@ -67,6 +68,14 @@ export type RowProps = {
   selected: boolean;
   fresh: boolean;
   collapsed: boolean | null;
+  /** Rows tucked away while this segment is collapsed. */
+  hiddenCount: number;
+  /** Where the row sits in its card: rounded corners and outer borders go on the first and last rows. */
+  cardTop: boolean;
+  cardBottom: boolean;
+  /** Length relative to the longest item in its segment (0–1), drawn as a small bar. */
+  lengthShare: number | null;
+  barColor: string;
   onToggleCollapse: () => void;
   onSelect: () => void;
   patchItem: (item: EditorItem, patch: ItemPatch) => void;
@@ -87,6 +96,11 @@ export function Row({
   selected,
   fresh,
   collapsed,
+  hiddenCount,
+  cardTop,
+  cardBottom,
+  lengthShare,
+  barColor,
   onToggleCollapse,
   onSelect,
   patchItem,
@@ -102,12 +116,16 @@ export function Row({
   const cells = cellsOf(item);
   const isHard = !isBand && !item.floated && item.hard_start != null;
   const showProjected = !item.floated && timing.projectedStart != null && timing.plannedStart != null && Math.abs(timing.projectedStart - timing.plannedStart) >= 1000;
-  const pad = isTitle ? "py-4" : isBand ? "py-2.5" : "py-1";
+  const pad = isTitle ? "py-4" : isBand ? "py-3" : "py-1";
 
   // Sticky cells need the row color painted on them; every cell shares it through --row-bg.
-  const cell = `border-b border-line bg-[var(--row-bg)] transition-colors duration-150 ${pad}`;
-  const stickyNumber = `sticky left-0 z-10 ${cell}`;
-  const stickyTitle = `sticky left-16 z-10 ${cell} shadow-[1px_0_0_var(--line)]`;
+  // Each segment reads as a rounded card: the first row carries the top border and corners, the last the bottom ones.
+  const cell = `border-b ${isTitle ? "border-transparent" : "border-line"} ${cardTop ? (isTitle ? "border-t border-t-transparent" : "border-t") : ""} bg-[var(--row-bg)] transition-colors duration-150 ${pad}`;
+  const first = `border-l ${isTitle ? "border-l-transparent" : ""} ${cardTop ? "rounded-tl-2xl" : ""} ${cardBottom ? "rounded-bl-2xl" : ""}`;
+  const last = `border-r ${isTitle ? "border-r-transparent" : ""} ${cardTop ? "rounded-tr-2xl" : ""} ${cardBottom ? "rounded-br-2xl" : ""}`;
+  const stickyNumber = `sticky left-0 z-10 ${cell} ${first}`;
+  const stickyTitle = `sticky left-16 z-10 ${cell}`;
+  const dot = item.color ? ROW_COLORS[item.color].hex : "var(--faint)";
 
   return (
     <tr
@@ -166,6 +184,7 @@ export function Row({
               <Chevron />
             </button>
           )}
+          {isBand && !isTitle && <span className="size-2.5 shrink-0 self-center rounded-[3px]" style={{ background: dot }} aria-hidden />}
           <div className="min-w-0 flex-1">
             <TextCell
               value={item.title}
@@ -175,10 +194,15 @@ export function Row({
               placeholder={isTitle ? "Title" : isBand ? "Segment" : "Untitled"}
               disabled={!canEdit}
               rich={!isBand}
-              className={isTitle ? "text-2xl font-bold tracking-tight italic" : isBand ? "text-base font-bold tracking-wide uppercase" : "font-medium"}
+              className={isTitle ? "text-xl font-bold tracking-tight" : isBand ? "text-[15px] font-bold" : "font-medium"}
               onCommit={(title) => patchItem(item, { title })}
             />
           </div>
+          {collapsed && hiddenCount > 0 && (
+            <button type="button" onClick={onToggleCollapse} className="shrink-0 self-center rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium opacity-80 transition hover:opacity-100 dark:bg-white/10">
+              {hiddenCount} {hiddenCount === 1 ? "row" : "rows"}
+            </button>
+          )}
           {!isBand && (item.floated || item.hidden) && (
             <span className="mt-1.5 flex shrink-0 gap-1">
               {item.floated && <Badge>Floated</Badge>}
@@ -222,14 +246,6 @@ export function Row({
             )}
           </div>
         )}
-        {isHard && timing.gapSeconds != null && timing.gapSeconds !== 0 && (
-          <div
-            className={`px-2 pb-1 ${timing.gapSeconds < 0 ? "font-semibold text-live" : "opacity-60"}`}
-            title={timing.gapSeconds < 0 ? "The rows before run into this fixed start" : "Open time before this fixed start"}
-          >
-            {timing.gapSeconds < 0 ? `${formatDuration(-timing.gapSeconds)} over` : `${formatDuration(timing.gapSeconds)} gap`}
-          </div>
-        )}
         {showProjected && (
           <div className={`px-0 pb-1 ${timing.projectedStart! > timing.plannedStart! ? "text-live" : "text-ok"}`} title="Projected start">
             {formatClock(timing.projectedStart!, timeZone)}
@@ -250,19 +266,28 @@ export function Row({
             </div>
           )
         ) : (
-          <TextCell
-            value={formatDuration(item.duration_seconds)}
-            row={index}
-            col="duration"
-            label={`Duration of ${label}`}
-            disabled={!canEdit}
-            className={item.floated ? "italic opacity-60" : ""}
-            onCommit={(text) => {
-              const seconds = parseDuration(text);
-              if (seconds == null) return false;
-              if (seconds !== item.duration_seconds) patchItem(item, { duration_seconds: seconds });
-            }}
-          />
+          <div className="flex items-start gap-1">
+            <div className="min-w-0 flex-1">
+              <TextCell
+                value={formatDuration(item.duration_seconds)}
+                row={index}
+                col="duration"
+                label={`Duration of ${label}`}
+                disabled={!canEdit}
+                className={item.floated ? "italic opacity-60" : ""}
+                onCommit={(text) => {
+                  const seconds = parseDuration(text);
+                  if (seconds == null) return false;
+                  if (seconds !== item.duration_seconds) patchItem(item, { duration_seconds: seconds });
+                }}
+              />
+            </div>
+            {lengthShare != null && (
+              <span className="mt-3.5 mr-2 h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-black/[.06] dark:bg-white/10" aria-hidden>
+                <span className="block h-full rounded-full transition-[width] duration-300" style={{ width: `${Math.max(6, lengthShare * 100)}%`, background: isLive ? "var(--live)" : barColor }} />
+              </span>
+            )}
+          </div>
         )}
       </td>
 
@@ -279,7 +304,7 @@ export function Row({
         </td>
       )}
 
-      <td className={`${cell} px-1 text-right`}>
+      <td className={`${cell} ${last} px-1 text-right`}>
         {editable && (
           <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100">
             {canEdit && (
@@ -566,5 +591,30 @@ function LockIcon() {
       <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
       <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
     </svg>
+  );
+}
+
+/** A dashed divider before a fixed start: open time to fill, or time the rows before run into it. */
+export function GapRow({ seconds, colSpan }: { seconds: number; colSpan: number }) {
+  const over = seconds < 0;
+  return (
+    <tr>
+      <td colSpan={colSpan} className="border-x border-b border-line bg-bg p-0">
+        <div className={`sticky left-16 flex max-w-xl items-center gap-3 py-1 pl-6 font-mono text-[11px] ${over ? "font-semibold text-live" : "text-[color-mix(in_oklab,var(--warn)_75%,var(--fg))]"}`}>
+          <span className="h-px flex-1 border-t border-dashed border-current opacity-60" />
+          {over ? `${formatDuration(-seconds)} over into the fixed start` : `${formatDuration(seconds)} open before the fixed start`}
+          <span className="h-px flex-1 border-t border-dashed border-current opacity-60" />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** Space between segment cards. */
+export function CardGap({ colSpan }: { colSpan: number }) {
+  return (
+    <tr aria-hidden>
+      <td colSpan={colSpan} className="h-4 p-0" />
+    </tr>
   );
 }
