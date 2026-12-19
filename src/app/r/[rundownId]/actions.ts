@@ -26,6 +26,25 @@ function validItemExtras(row: { color?: unknown; hard_start?: unknown; title_row
   return true;
 }
 
+const CELL_KEY = /^(title|notes|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** cell_styles: { key: { fill?: RowColor, align?: left|center|right } }. */
+function validCellStyles(v: unknown) {
+  if (v === undefined) return true;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 100) return false;
+  for (const [k, style] of entries) {
+    if (!CELL_KEY.test(k) || !style || typeof style !== "object" || Array.isArray(style)) return false;
+    for (const [prop, val] of Object.entries(style as Record<string, unknown>)) {
+      if (prop === "fill" && (ROW_COLORS as readonly unknown[]).includes(val)) continue;
+      if (prop === "align" && ["left", "center", "right"].includes(val as string)) continue;
+      return false;
+    }
+  }
+  return true;
+}
+
 function validDuration(n: unknown) {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 7 * 24 * 3600;
 }
@@ -60,7 +79,8 @@ function cleanSettings(input: unknown): RundownSettings | null {
 }
 
 export async function updateRundown(id: string, input: RundownPatch): Promise<ActionResult> {
-  const patch = pick(input, ["name", "scheduled_start", "target_end", "settings"] as const);
+  const patch = pick(input, ["name", "scheduled_start", "target_end", "settings", "is_template"] as const);
+  if (patch.is_template !== undefined && typeof patch.is_template !== "boolean") return { error: "Invalid template flag." };
   if (patch.settings !== undefined) {
     const settings = cleanSettings(patch.settings);
     if (!settings) return { error: "Invalid settings." };
@@ -90,18 +110,21 @@ export async function insertItem(
     hidden?: boolean;
     target_seconds?: number | null;
     hide_time?: boolean;
+    cell_styles?: Json;
   },
 ): Promise<ActionResult> {
-  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time"] as const);
+  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time", "cell_styles"] as const);
   if (!validItemExtras(row)) return { error: "Invalid row color or start time." };
+  if (!validCellStyles(row.cell_styles)) return { error: "Invalid cell style." };
   if (row.duration_seconds !== undefined && !validDuration(row.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
   return done(supabase.from("rundown_items").insert({ ...row, rundown_id: rundownId, updated_by: userId }).select("id"));
 }
 
 export async function updateItem(id: string, input: ItemPatch): Promise<ActionResult> {
-  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time"] as const);
+  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start", "title_row", "floated", "locked", "hidden", "target_seconds", "hide_time", "cell_styles"] as const);
   if (!validItemExtras(patch)) return { error: "Invalid row color or start time." };
+  if (!validCellStyles(patch.cell_styles)) return { error: "Invalid cell style." };
   if (patch.duration_seconds !== undefined && !validDuration(patch.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
   return done(supabase.from("rundown_items").update({ ...patch, updated_by: userId }).eq("id", id).select("id"));

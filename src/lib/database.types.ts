@@ -66,6 +66,8 @@ export type Rundown = {
   status: RundownStatus;
   /** Display settings, see RundownSettings. */
   settings: Json;
+  /** New rundowns can start from a template. */
+  is_template: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -104,6 +106,8 @@ export type RundownItem = {
   /** Logged by the show caller: how long the item really ran, and when it started. */
   actual_seconds: number | null;
   actual_started_at: string | null;
+  /** Per-cell fill and alignment, keyed by "title", "notes" or a column id. */
+  cell_styles: Json;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
@@ -116,6 +120,9 @@ export type RundownSettings = {
   rowNumbers?: boolean;
   startNumber?: number;
 };
+export type CellAlign = "left" | "center" | "right";
+export type CellStyle = { fill?: RowColor; align?: CellAlign };
+export type CellStyles = Record<string, CellStyle>;
 export type RundownArchiveEntry = {
   id: string;
   rundown_id: string;

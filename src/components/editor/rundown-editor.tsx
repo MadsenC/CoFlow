@@ -6,13 +6,14 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import * as actions from "@/app/r/[rundownId]/actions";
 import type { ActionResult } from "@/app/r/[rundownId]/actions";
 import { LiveNav } from "@/components/live/LiveNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonStyles } from "@/components/ui";
-import type { ColumnType, Json, RundownArchiveEntry, RundownSettings } from "@/lib/database.types";
+import type { CellStyle, CellStyles, ColumnType, Json, RowColor, RundownArchiveEntry, RundownSettings } from "@/lib/database.types";
 import { positionBetween, positionsAfter } from "@/lib/ordering";
 import { parseCsv, planImport } from "@/lib/csv";
 import {
@@ -32,9 +33,10 @@ import {
   type LiveState,
 } from "@/lib/timing";
 import { TEXT_COLOR_HEX } from "@/components/RichText";
-import { TEXT_COLORS, plainText, type Format, type TextColor } from "@/lib/rich-text";
+import { TEXT_COLORS, normalizeUrl, plainText, type Format, type TextColor } from "@/lib/rich-text";
 import { activeRichCell, focusCell, formatTextarea } from "./cells";
 import { ColumnManager } from "./column-manager";
+import { CommandPalette, type Command } from "./command-palette";
 import { exportCsv, exportWord, type ExportInput } from "./export";
 import { verticalOnly } from "./dnd";
 import { CardGap, GapRow, Popover, ROW_COLORS, Row, RowActionsMenu, type RowActions } from "./editor-row";
@@ -132,6 +134,7 @@ function overUnderClass(seconds: number) {
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 export function RundownEditor({ initial, live, projectHref, projectName, siblings, timeZone, editable, privateNotes }: Props) {
+  const router = useRouter();
   const [state, dispatch] = useReducer(editorReducer, initial, (s) => editorReducer(s, { type: "reset", state: s }));
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -303,6 +306,69 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     commit({ type: "item/patch", id: item.id, patch }, { type: "item/patch", id: item.id, patch: before }, () => actions.updateItem(item.id, patch));
   }
 
+  /** Find & replace across titles, notes and text columns (case-insensitive). Returns how many were replaced. */
+  function replaceAll(find: string, replacement: string): number {
+    if (!find) return 0;
+    const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    const textCols = new Set(columns.filter((c) => c.type === "text" || c.type === "person").map((c) => c.id));
+    const undoes: (() => void)[] = [];
+    let count = 0;
+    const swap = (v: string) =>
+      v.replace(re, () => {
+        count += 1;
+        return replacement;
+      });
+    for (const item of items) {
+      if (item.locked) continue;
+      const patch: ItemPatch = {};
+      const before: ItemPatch = {};
+      for (const f of ["title", "notes"] as const) {
+        const v = item[f] ?? "";
+        const n = swap(v);
+        if (n !== v) {
+          patch[f] = n;
+          before[f] = v;
+        }
+      }
+      if (Object.keys(patch).length) {
+        patchItem(item, patch);
+        undoes.push(() => patchItem({ ...item, ...patch }, before));
+      }
+      const cells = cellsOf(item);
+      for (const [cid, v] of Object.entries(cells)) {
+        if (!textCols.has(cid) || typeof v !== "string") continue;
+        const n = swap(v);
+        if (n === v) continue;
+        setCell(item, cid, n);
+        undoes.push(() => setCell({ ...item, cells: { ...cells, [cid]: n } }, cid, v));
+      }
+    }
+    if (count) setUndo({ label: `Replaced ${count} ${count === 1 ? "match" : "matches"}.`, run: () => undoes.forEach((u) => u()) });
+    return count;
+  }
+
+  function stylesOf(item: EditorItem): CellStyles {
+    const c = item.cell_styles;
+    return c && typeof c === "object" && !Array.isArray(c) ? (c as CellStyles) : {};
+  }
+
+  function styleOf(cell: { row: number; col: string }): CellStyle | undefined {
+    const item = items[cell.row];
+    return item ? stylesOf(item)[cell.col] : undefined;
+  }
+
+  /** Merge a fill/align change into one cell's style. An undefined value removes that property. */
+  function setCellStyle(cell: { row: number; col: string }, patch: CellStyle | null) {
+    const item = items[cell.row];
+    if (!item || item.locked) return;
+    const all = { ...stylesOf(item) };
+    const merged: CellStyle = patch === null ? {} : { ...all[cell.col], ...patch };
+    for (const k of Object.keys(merged) as (keyof CellStyle)[]) if (merged[k] === undefined) delete merged[k];
+    if (Object.keys(merged).length) all[cell.col] = merged;
+    else delete all[cell.col];
+    patchItem(item, { cell_styles: all as Json });
+  }
+
   function setCell(item: EditorItem, columnId: string, value: Json | null) {
     const before = cellsOf(item)[columnId] ?? null;
     commit({ type: "item/cell", id: item.id, columnId, value }, { type: "item/cell", id: item.id, columnId, value: before }, () =>
@@ -335,6 +401,9 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         title_row: item.title_row ?? false,
         floated: item.floated ?? false,
         hidden: item.hidden ?? false,
+        target_seconds: item.target_seconds ?? null,
+        hide_time: item.hide_time ?? false,
+        cell_styles: item.cell_styles ?? {},
       }),
     );
     markFresh(item.id);
@@ -508,6 +577,10 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     commit({ type: "rundown/patch", patch: { settings: next } }, { type: "rundown/patch", patch: { settings: rundown.settings ?? {} } }, () =>
       actions.updateRundown(rundown.id, { settings: next }),
     );
+  }
+
+  function setTemplate(on: boolean) {
+    commit({ type: "rundown/patch", patch: { is_template: on } }, { type: "rundown/patch", patch: { is_template: !on } }, () => actions.updateRundown(rundown.id, { is_template: on }));
   }
 
   function moveItem(from: number, to: number) {
@@ -684,6 +757,34 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
     requestAnimationFrame(() => document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
+  // ⌘K palette: rows to jump to, then actions. Rebuilt each render; it's a few hundred entries at most.
+  const commands: Command[] = [
+    ...items.map((item, i) => ({
+      id: `row-${item.id}`,
+      label: `${numbers[i] ? `${numbers[i]}  ` : ""}${plainText(item.title) || (item.kind === "header" ? "Untitled segment" : "Untitled row")}`,
+      group: "Jump to",
+      hint: item.kind === "header" ? "Segment" : formatDuration(item.duration_seconds ?? 0),
+      keywords: plainText(item.notes ?? ""),
+      run: () => jumpTo(item.id),
+    })),
+    ...(editable
+      ? [
+          { id: "add-item", label: "Add item", group: "Actions", hint: "at the end", run: () => insertItem(items.length - 1, "item") },
+          { id: "add-segment", label: "Add segment", group: "Actions", hint: "at the end", run: () => insertItem(items.length - 1, "header") },
+          { id: "columns", label: "Edit columns", group: "Actions", keywords: "add column", run: () => setShowColumns(true) },
+        ]
+      : []),
+    ...(segmentIds.length ? [{ id: "collapse", label: "Collapse all segments", group: "Actions", run: () => setAllCollapsed(true) }, { id: "expand", label: "Expand all segments", group: "Actions", run: () => setAllCollapsed(false) }] : []),
+    { id: "outline", label: outlineOpen ? "Hide outline" : "Show outline", group: "Actions", run: () => setOutlineOpen(!outlineOpen) },
+    { id: "search", label: "Search rows", group: "Actions", hint: "/", run: () => searchRef.current?.focus() },
+    { id: "export-csv", label: "Export CSV", group: "Export", keywords: "excel sheets download", run: () => exportCsv(exportInput()) },
+    { id: "export-word", label: "Export Word", group: "Export", keywords: "doc download", run: () => exportWord(exportInput()) },
+    { id: "export-pdf", label: "Export PDF", group: "Export", keywords: "print", run: () => window.open(`/r/${rundown.id}/print`, "_blank", "noopener") },
+    ...VIEW_LINKS.map(([path, label, hint]) => ({ id: `view-${path}`, label: `Open ${label}`, group: "Views", keywords: hint, run: () => window.open(`/r/${rundown.id}/${path}`, "_blank", "noopener") })),
+    { id: "view-call", label: "Call the show", group: "Views", run: () => router.push(`/r/${rundown.id}/call`) },
+    ...(editable ? [{ id: "view-share", label: "Share with a guest link", group: "Views", run: () => router.push(`/r/${rundown.id}/share`) }] : []),
+  ];
+
   const showPrivate = !view.hidePrivate;
   const colSpan = visibleColumns.length + 6 + (showPrivate ? 1 : 0);
 
@@ -691,6 +792,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
+      <CommandPalette commands={commands} />
       {/* Top bar */}
       <header className="flex h-16 shrink-0 items-center gap-4 border-b border-line bg-bg px-4">
         <Link
@@ -758,7 +860,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         <div className="flex shrink-0 items-center gap-2">
           {editable ? <LiveNav rundownId={rundown.id} current="edit" /> : <span className="rounded-full bg-surface-3 px-2.5 py-1 text-xs text-muted">View only</span>}
           <ViewsMenu rundownId={rundown.id} editable={editable} onExport={(kind) => (kind === "csv" ? exportCsv : exportWord)(exportInput())} onImport={(f) => void importCsv(f)} />
-          <SettingsMenu settings={settings} editable={editable} loggedCount={loggedCount} onChange={patchSettings} onClearActuals={() => void clearActuals()} />
+          <SettingsMenu settings={settings} editable={editable} loggedCount={loggedCount} isTemplate={rundown.is_template ?? false} onChange={patchSettings} onClearActuals={() => void clearActuals()} onTemplate={setTemplate} />
           <ThemeToggle />
         </div>
       </header>
@@ -768,8 +870,9 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         <TimeField label="Start" value={rundown.scheduled_start} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("scheduled_start", v)} />
         <TimeField label="Target end" value={rundown.target_end} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("target_end", v)} />
         <span className="text-xs text-faint">{timeZone}</span>
-        {editable && <FormatBar />}
+        {editable && <FormatBar styleOf={styleOf} onCellStyle={setCellStyle} />}
         <SearchBox inputRef={searchRef} value={query} onChange={setQuery} matches={q ? matchCount : null} />
+        {editable && <ReplaceMenu query={query} onReplace={replaceAll} />}
 
         {selected && (
           <SelectionPill
@@ -1258,11 +1361,78 @@ function SearchBox({ inputRef, value, onChange, matches }: { inputRef: React.Ref
   );
 }
 
-/** Bold, italic, underline, text color and highlight for the cell being edited, like Shoflo's toolbar. */
-function FormatBar() {
+type ActiveCell = { row: number; col: string };
+
+/** The cell that has focus (title, notes or a custom column), from its data-cell attribute. */
+function focusedCell(): ActiveCell | null {
+  const el = document.activeElement?.closest<HTMLElement>("[data-cell]");
+  const m = el?.dataset.cell?.match(/^(\d+):(.+)$/);
+  if (!m || ["start", "duration", "private"].includes(m[2]!)) return null;
+  return { row: Number(m[1]), col: m[2]! };
+}
+
+/** Find & replace across the rundown. */
+function ReplaceMenu({ query, onReplace }: { query: string; onReplace: (find: string, replacement: string) => number }) {
+  const [open, setOpen] = useState(false);
+  const [find, setFind] = useState("");
+  const [replacement, setReplacement] = useState("");
+  const [result, setResult] = useState<string | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const field = "w-full rounded-md border border-line bg-bg px-2 py-1 text-sm outline-none focus:border-accent";
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-expanded={open}
+        aria-label="Find and replace"
+        title="Find and replace"
+        onClick={() => {
+          if (!open) {
+            setFind(query);
+            setResult(null);
+          }
+          setOpen((o) => !o);
+        }}
+        className="flex size-8 items-center justify-center rounded-full border border-line text-muted transition hover:border-fg hover:text-fg aria-expanded:border-fg"
+      >
+        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+          <path d="M2 5h9l-2.5-2.5M14 11H5l2.5 2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <form
+          className="w-72 space-y-2 p-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = onReplace(find.trim() ? find : "", replacement);
+            setResult(n === 0 ? "No matches in unlocked rows." : `Replaced ${n} ${n === 1 ? "match" : "matches"}. Undo is in the toolbar.`);
+          }}
+        >
+          <div className="text-[10px] font-semibold tracking-widest text-muted uppercase">Find and replace</div>
+          <input autoFocus aria-label="Find" placeholder="Find" value={find} onChange={(e) => (setFind(e.target.value), setResult(null))} className={field} />
+          <input aria-label="Replace with" placeholder="Replace with" value={replacement} onChange={(e) => (setReplacement(e.target.value), setResult(null))} className={field} />
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-muted">{result ?? "Titles, notes and text columns. Locked rows are skipped."}</p>
+            <button type="submit" disabled={!find.trim()} className={`${buttonStyles.primary} shrink-0`}>
+              Replace all
+            </button>
+          </div>
+        </form>
+      </Popover>
+    </>
+  );
+}
+
+/** Text formatting for the cell being edited, plus fill and alignment for the focused cell, like Shoflo's toolbar. */
+function FormatBar({ styleOf, onCellStyle }: { styleOf: (cell: ActiveCell) => CellStyle | undefined; onCellStyle: (cell: ActiveCell, patch: CellStyle | null) => void }) {
   const [active, setActive] = useState(false);
+  const [cell, setCell] = useState<ActiveCell | null>(null);
   useEffect(() => {
-    const update = () => setActive(activeRichCell() != null);
+    const update = () => {
+      setActive(activeRichCell() != null);
+      setCell(focusedCell());
+    };
     const later = () => setTimeout(update, 0); // focus has moved by the next tick
     document.addEventListener("focusin", update);
     document.addEventListener("focusout", later);
@@ -1277,8 +1447,9 @@ function FormatBar() {
   };
   const keep = (e: React.MouseEvent) => e.preventDefault(); // keep focus (and the selection) in the cell
   const btn = "flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent";
+  const style = cell ? styleOf(cell) : undefined;
   return (
-    <div role="toolbar" aria-label="Text formatting" title={active ? undefined : "Click into a cell to format text"} className="flex items-center gap-0.5 rounded-full border border-line bg-bg px-1.5 py-0.5">
+    <div role="toolbar" aria-label="Text formatting" title={active ? undefined : "Click into a cell to format text"} className="flex flex-wrap items-center gap-0.5 rounded-full border border-line bg-bg px-1.5 py-0.5">
       <button type="button" className={`${btn} font-bold`} disabled={!active} onMouseDown={keep} onClick={() => apply("bold")} aria-label="Bold (⌘B)" title="Bold (⌘B)">
         B
       </button>
@@ -1288,15 +1459,240 @@ function FormatBar() {
       <button type="button" className={`${btn} underline underline-offset-2`} disabled={!active} onMouseDown={keep} onClick={() => apply("underline")} aria-label="Underline (⌘U)" title="Underline (⌘U)">
         U
       </button>
+      <TextMenu disabled={!active} onPick={apply} />
       <span className="mx-1 h-4 w-px bg-line" />
       <ColorPicker kind="color" disabled={!active} onPick={(c) => apply({ color: c })} />
       <ColorPicker kind="highlight" disabled={!active} onPick={(c) => apply({ highlight: c })} />
+      <button type="button" className={btn} disabled={!active} onMouseDown={keep} onClick={() => apply("list")} aria-label="Bulleted list" title="Bulleted list">
+        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+          <path d="M6 4h8M6 8h8M6 12h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="2.75" cy="4" r="1.1" fill="currentColor" />
+          <circle cx="2.75" cy="8" r="1.1" fill="currentColor" />
+          <circle cx="2.75" cy="12" r="1.1" fill="currentColor" />
+        </svg>
+      </button>
+      <LinkPicker kind="link" disabled={!active} />
+      <LinkPicker kind="image" disabled={!active} />
       <button type="button" className={btn} disabled={!active} onMouseDown={keep} onClick={() => apply("clear")} aria-label="Clear formatting" title="Clear formatting">
         <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
           <path d="M4 3h9M8.5 3L6 13M3 13h5M11 10l4 4M15 10l-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       </button>
+      <span className="mx-1 h-4 w-px bg-line" />
+      <FillPicker disabled={!cell} current={style?.fill} onPick={(fill) => cell && onCellStyle(cell, { fill: fill ?? undefined })} />
+      {(["left", "center", "right"] as const).map((align) => (
+        <button
+          key={align}
+          type="button"
+          className={`${btn} ${style?.align === align ? "bg-surface-3" : ""}`}
+          disabled={!cell}
+          aria-pressed={style?.align === align}
+          onMouseDown={keep}
+          onClick={() => cell && onCellStyle(cell, { align: style?.align === align ? undefined : align })}
+          aria-label={`Align ${align}`}
+          title={`Align ${align}`}
+        >
+          <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+            <path
+              d={align === "left" ? "M2 4h12M2 8h8M2 12h10" : align === "center" ? "M2 4h12M4 8h8M3 12h10" : "M2 4h12M6 8h8M4 12h10"}
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      ))}
     </div>
+  );
+}
+
+/** Text size and case. */
+function TextMenu({ disabled, onPick }: { disabled: boolean; onPick: (f: Format) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const item = "block w-full rounded-md px-3 py-1.5 text-left text-sm hover:bg-surface-3";
+  const pick = (f: Format) => {
+    onPick(f);
+    setOpen(false);
+  };
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={disabled}
+        aria-label="Text size and case"
+        title="Text size and case"
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent"
+      >
+        <span className="text-[11px]">A</span>
+        <span className="text-[15px] leading-none">A</span>
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="w-44" onMouseDown={(e) => e.preventDefault()}>
+          <button type="button" className={`${item} text-base font-medium`} onClick={() => pick({ size: "big" })}>
+            Larger
+          </button>
+          <button type="button" className={`${item} text-xs`} onClick={() => pick({ size: "small" })}>
+            Smaller
+          </button>
+          <div className="my-1 h-px bg-line" />
+          <button type="button" className={item} onClick={() => pick({ case: "upper" })}>
+            UPPERCASE
+          </button>
+          <button type="button" className={item} onClick={() => pick({ case: "lower" })}>
+            lowercase
+          </button>
+          <button type="button" className={item} onClick={() => pick({ case: "title" })}>
+            Title Case
+          </button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** Cell fill color, for the focused cell. */
+function FillPicker({ disabled, current, onPick }: { disabled: boolean; current: RowColor | undefined; onPick: (c: RowColor | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={disabled}
+        aria-label="Cell fill"
+        title="Cell fill"
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent"
+      >
+        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+          <path d="M3 8.5L8 3.5l4.5 4.5-5 5a1 1 0 01-1.4 0L3 9.9a1 1 0 010-1.4z" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="1" y="14" width="14" height="1.6" rx=".8" fill={current ? ROW_COLORS[current].hex : "currentColor"} opacity={current ? 1 : 0.35} />
+        </svg>
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="flex items-center gap-1.5 p-1" onMouseDown={(e) => e.preventDefault()}>
+          {(Object.keys(ROW_COLORS) as RowColor[]).map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`Cell fill: ${ROW_COLORS[c].label}`}
+              aria-pressed={current === c}
+              onClick={() => {
+                onPick(c);
+                setOpen(false);
+              }}
+              className={`size-6 rounded-md transition-transform hover:scale-110 ${current === c ? "ring-2 ring-fg ring-offset-1 ring-offset-surface-2" : ""}`}
+              style={{ background: `color-mix(in srgb, ${ROW_COLORS[c].hex} 35%, var(--bg))` }}
+            />
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              onPick(null);
+              setOpen(false);
+            }}
+            className="ml-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-3"
+          >
+            None
+          </button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/**
+ * Insert a link or image in the focused rich cell. Typing the URL moves focus out of the cell, so
+ * remember the cell and selection, then re-open the cell and apply it there.
+ */
+function LinkPicker({ kind, disabled }: { kind: "link" | "image"; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [bad, setBad] = useState(false);
+  const saved = useRef<{ cell: string; start: number; end: number } | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const label = kind === "link" ? "Insert link" : "Insert image from URL";
+  function openPicker() {
+    const el = activeRichCell();
+    if (!el?.dataset.cell) return;
+    saved.current = { cell: el.dataset.cell, start: el.selectionStart, end: el.selectionEnd };
+    setUrl("");
+    setBad(false);
+    setOpen(true);
+  }
+  function submit() {
+    const href = normalizeUrl(url);
+    const target = saved.current;
+    if (!href || !target) return setBad(true);
+    setOpen(false);
+    document.querySelector<HTMLElement>(`[data-cell="${target.cell}"]`)?.focus();
+    // The cell swaps to its textarea on focus; apply once it has rendered.
+    setTimeout(() => {
+      const el = activeRichCell();
+      if (!el) return;
+      el.setSelectionRange(target.start, target.end);
+      formatTextarea(el, kind === "link" ? { link: href } : { image: href });
+    }, 30);
+  }
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={disabled && !open}
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => (open ? setOpen(false) : openPicker())}
+        className="flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent"
+      >
+        {kind === "link" ? (
+          <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+            <path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 014 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 01-4-4L5 7.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+            <rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <circle cx="6" cy="6.5" r="1.2" fill="currentColor" />
+            <path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+        )}
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <form
+          className="flex w-72 items-center gap-1.5 p-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <input
+            autoFocus
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setBad(false);
+            }}
+            placeholder={kind === "link" ? "https://…" : "Image URL (https://…)"}
+            aria-label={kind === "link" ? "Link URL" : "Image URL"}
+            aria-invalid={bad || undefined}
+            className={`min-w-0 flex-1 rounded-md border bg-bg px-2 py-1 text-sm outline-none focus:border-accent ${bad ? "border-live" : "border-line"}`}
+          />
+          <button type="submit" className={buttonStyles.primary}>
+            Add
+          </button>
+        </form>
+      </Popover>
+    </>
   );
 }
 
@@ -1603,6 +1999,7 @@ function ArchivedMenu({ rundownId, version, editable, onRestore, onDeleted }: { 
 
 const FIELD_LABELS: Record<string, string> = {
   title: "title",
+  cell_styles: "cell style",
   name: "name",
   duration_seconds: "duration",
   notes: "notes",
@@ -1758,14 +2155,18 @@ function SettingsMenu({
   settings,
   editable,
   loggedCount,
+  isTemplate,
   onChange,
   onClearActuals,
+  onTemplate,
 }: {
   settings: RundownSettings;
   editable: boolean;
   loggedCount: number;
+  isTemplate: boolean;
   onChange: (patch: Partial<RundownSettings>) => void;
   onClearActuals: () => void;
+  onTemplate: (on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -1812,6 +2213,10 @@ function SettingsMenu({
               className="w-20 rounded-md border border-line bg-bg px-2 py-0.5 text-right font-mono text-xs outline-none focus:border-accent"
             />
           </label>
+          <div className="my-1 h-px bg-line" />
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Template</div>
+          <Toggle label="Use as a template" on={isTemplate} onChange={() => editable && onTemplate(!isTemplate)} />
+          <p className="px-3 pb-1 text-xs text-muted">New rundowns in this workspace can start from a copy of it.</p>
           <div className="my-1 h-px bg-line" />
           <div className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-widest text-muted uppercase">Logged times</div>
           <p className="px-3 pb-1 text-xs text-muted">

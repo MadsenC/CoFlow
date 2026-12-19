@@ -9,11 +9,11 @@ export default async function RundownPage({ params }: PageProps<"/r/[rundownId]"
   const [{ data: rundown }, { data: columns }, { data: items }, { data: live }] = await Promise.all([
     supabase
       .from("rundowns")
-      .select("id, name, project_id, workspace_id, scheduled_start, target_end, status, settings")
+      .select("id, name, project_id, workspace_id, scheduled_start, target_end, status, settings, is_template")
       .eq("id", rundownId)
       .maybeSingle(),
     supabase.from("rundown_columns").select("id, name, type, options, width, position, hidden").eq("rundown_id", rundownId),
-    supabase.from("rundown_items").select("id, position, kind, title, duration_seconds, notes, cells, color, hard_start, title_row, floated, locked, hidden, target_seconds, hide_time, actual_seconds, actual_started_at").eq("rundown_id", rundownId),
+    supabase.from("rundown_items").select("id, position, kind, title, duration_seconds, notes, cells, color, hard_start, title_row, floated, locked, hidden, target_seconds, hide_time, actual_seconds, actual_started_at, cell_styles").eq("rundown_id", rundownId),
     supabase
       .from("rundown_live_state")
       .select("current_item_id, item_started_at, accumulated_offset_seconds")
@@ -40,6 +40,7 @@ export default async function RundownPage({ params }: PageProps<"/r/[rundownId]"
           target_end: rundown.target_end,
           status: rundown.status,
           settings: rundown.settings,
+          is_template: rundown.is_template,
         },
         columns: columns ?? [],
         items: items ?? [],

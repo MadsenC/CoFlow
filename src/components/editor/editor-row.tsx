@@ -5,10 +5,24 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { Json, RowColor } from "@/lib/database.types";
+import type { CellStyles, Json, RowColor } from "@/lib/database.types";
 import { formatClock, formatDuration, parseDuration, withClockTime, type ItemTiming } from "@/lib/timing";
 import { SelectCell, TextCell } from "./cells";
 import { cellsOf, dropdownOptions, type EditorColumn, type EditorItem, type ItemPatch } from "./rundown-state";
+
+// Inputs don't inherit text-align by default; cell alignment is set on the wrapper.
+const ALIGN_INHERIT = "[&_input]:[text-align:inherit] [&_textarea]:[text-align:inherit]";
+
+/** Fill and alignment for one cell ("title", "notes" or a column id). */
+export function cellStyleFor(item: Pick<EditorItem, "cell_styles">, key: string): CSSProperties | undefined {
+  const all = item.cell_styles && typeof item.cell_styles === "object" && !Array.isArray(item.cell_styles) ? (item.cell_styles as CellStyles) : null;
+  const st = all?.[key];
+  if (!st) return undefined;
+  const out: CSSProperties = {};
+  if (st.fill && ROW_COLORS[st.fill]) out.backgroundColor = `color-mix(in srgb, ${ROW_COLORS[st.fill].hex} 22%, transparent)`;
+  if (st.align) out.textAlign = st.align;
+  return out;
+}
 
 export const ROW_COLORS: Record<RowColor, { label: string; hex: string; ink: string }> = {
   red: { label: "Red", hex: "#e5484d", ink: "#ffffff" },
@@ -196,7 +210,7 @@ export function Row({
             </button>
           )}
           {isBand && !isTitle && <span className="size-2.5 shrink-0 self-center rounded-[3px]" style={{ background: dot }} aria-hidden />}
-          <div className="min-w-0 flex-1">
+          <div className={`min-w-0 flex-1 rounded-md ${ALIGN_INHERIT}`} style={cellStyleFor(item, "title")}>
             <TextCell
               value={item.title}
               row={index}
@@ -315,13 +329,13 @@ export function Row({
 
       {!isBand &&
         columns.map((c) => (
-          <td key={c.id} className={`${cell} px-0.5`}>
+          <td key={c.id} className={`${cell} px-0.5 ${ALIGN_INHERIT}`} style={cellStyleFor(item, c.id)}>
             <CustomCell column={c} item={item} timeZone={timeZone} value={cells[c.id]} row={index} label={`${c.name} for ${label}`} disabled={!canEdit} onCommit={(v) => setCell(item, c.id, v)} />
           </td>
         ))}
 
       {!isBand && (
-        <td className={`${cell} px-0.5`}>
+        <td className={`${cell} px-0.5 ${ALIGN_INHERIT}`} style={cellStyleFor(item, "notes")}>
           <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!canEdit} rich onCommit={(notes) => patchItem(item, { notes })} />
         </td>
       )}
