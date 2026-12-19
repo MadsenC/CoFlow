@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   computeTimings,
+  formatClock,
   formatDuration,
   liveOverUnderSeconds,
   parseDuration,
+  plannedEnd,
   plannedOverUnderSeconds,
   remainingSeconds,
+  segmentDurations,
   totalDurationSeconds,
+  utcToZonedInput,
+  zonedInputToUtc,
   type TimedItem,
 } from "./timing";
 
@@ -61,5 +66,39 @@ describe("timing", () => {
     expect(formatDuration(90)).toBe("1:30");
     expect(formatDuration(3723)).toBe("1:02:03");
     expect(formatDuration(-15)).toBe("-0:15");
+  });
+
+  it("computes the planned end", () => {
+    expect(plannedEnd(items, start)).toBe(start + 210_000);
+    expect(plannedEnd(items, null)).toBeNull();
+  });
+
+  it("converts datetime-local values in a time zone to UTC and back", () => {
+    // New York is UTC-5 in December and UTC-4 in July.
+    expect(zonedInputToUtc("2026-12-18T14:00", "America/New_York")).toBe(start);
+    expect(zonedInputToUtc("2026-07-01T14:00", "America/New_York")).toBe(Date.parse("2026-07-01T18:00:00Z"));
+    expect(zonedInputToUtc("2026-12-18T19:00", "UTC")).toBe(start);
+    expect(zonedInputToUtc("not a date", "UTC")).toBeNull();
+    expect(utcToZonedInput(start, "America/New_York")).toBe("2026-12-18T14:00");
+    expect(utcToZonedInput(start, "Asia/Tokyo")).toBe("2026-12-19T04:00");
+  });
+
+  it("handles the spring-forward gap and fall-back overlap", () => {
+    // 2:30 AM doesn't exist on 2026-03-08 in New York; it lands an hour later in wall time.
+    const gap = zonedInputToUtc("2026-03-08T02:30", "America/New_York")!;
+    expect(utcToZonedInput(gap, "America/New_York")).toBe("2026-03-08T03:30");
+    // 1:30 AM happens twice on 2026-11-01; either instant round-trips to the same wall time.
+    const overlap = zonedInputToUtc("2026-11-01T01:30", "America/New_York")!;
+    expect(utcToZonedInput(overlap, "America/New_York")).toBe("2026-11-01T01:30");
+  });
+
+  it("formats clock times in a time zone", () => {
+    expect(formatClock(start, "America/New_York")).toBe("2:00:00 PM");
+    expect(formatClock(start, "UTC", false)).toBe("7:00 PM");
+  });
+
+  it("totals each segment until the next header", () => {
+    const withTwo: TimedItem[] = [...items, { id: "h2", kind: "header", duration_seconds: 0 }, { id: "d", kind: "item", duration_seconds: 45 }];
+    expect(Object.fromEntries(segmentDurations(withTwo))).toEqual({ h: 210, h2: 45 });
   });
 });

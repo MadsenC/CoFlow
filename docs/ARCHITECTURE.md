@@ -47,6 +47,12 @@ Rows and columns use fractional indexes (`src/lib/ordering.ts`). Moving a row wr
 
 Rules: headers have no duration. Planned start = scheduled start + durations above. When the caller advances, add (actual − planned) of the finished item to `accumulated_offset_seconds`.
 
+## Rundown editor
+
+`/r/[id]` loads the rundown on the server and renders `src/components/editor/rundown-editor.tsx`. Editor state lives in a pure reducer (`src/components/editor/rundown-state.ts`). Each edit is dispatched optimistically, saved by a single-row server action in `src/app/r/[rundownId]/actions.ts`, and rolled back if the save fails. Custom cells are written with the `set_item_cell` RPC, which merges one key into `cells` so concurrent edits to other cells of the same row survive. Deleting a column leaves its values in `cells`, so Undo can restore them.
+
+For Realtime, dispatch the same reducer actions for remote changes: `item/upsert`, `item/delete`, `column/upsert`, `column/delete`, `rundown/patch`. Upserts replace by id, so the echo of a local edit is harmless.
+
 ## Real-time
 
 `rundowns`, `rundown_columns`, `rundown_items`, and `rundown_live_state` are in the `supabase_realtime` publication, so clients can subscribe to `postgres_changes` filtered by `rundown_id`. Realtime respects RLS. Use a channel named `rundown:<id>` for broadcast and presence. Timers must compute from `item_started_at` (server time) and correct for the device's clock offset.

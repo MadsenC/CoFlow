@@ -1,32 +1,50 @@
-// Placeholder rundown page. The rundown editor workstream replaces this with the live grid.
+// Rundown editor page: loads the rundown on the server and hands it to the client grid.
 import { notFound } from "next/navigation";
-import { Page } from "@/components/ui";
-import { requireUser } from "@/lib/auth";
-import { byPosition } from "@/lib/ordering";
-import { computeTimings, formatDuration } from "@/lib/timing";
+import { RundownEditor } from "@/components/editor/rundown-editor";
+import { canEdit, getRole, requireUser } from "@/lib/auth";
 
 export default async function RundownPage({ params }: PageProps<"/r/[rundownId]">) {
   const { rundownId } = await params;
   const { supabase } = await requireUser();
-  const [{ data: rundown }, { data: items }] = await Promise.all([
-    supabase.from("rundowns").select("id, name, project_id, scheduled_start").eq("id", rundownId).maybeSingle(),
-    supabase.from("rundown_items").select("id, kind, title, duration_seconds, position").eq("rundown_id", rundownId),
+  const [{ data: rundown }, { data: columns }, { data: items }, { data: live }] = await Promise.all([
+    supabase
+      .from("rundowns")
+      .select("id, name, project_id, workspace_id, scheduled_start, target_end, status")
+      .eq("id", rundownId)
+      .maybeSingle(),
+    supabase.from("rundown_columns").select("id, name, type, options, width, position, hidden").eq("rundown_id", rundownId),
+    supabase.from("rundown_items").select("id, position, kind, title, duration_seconds, notes, cells").eq("rundown_id", rundownId),
+    supabase
+      .from("rundown_live_state")
+      .select("current_item_id, item_started_at, accumulated_offset_seconds")
+      .eq("rundown_id", rundownId)
+      .maybeSingle(),
   ]);
   if (!rundown) notFound();
-  const sorted = (items ?? []).sort(byPosition);
-  const timings = computeTimings(sorted, rundown.scheduled_start ? Date.parse(rundown.scheduled_start) : null, null, 0);
+
+  const [{ data: project }, role] = await Promise.all([
+    supabase.from("projects").select("name, time_zone").eq("id", rundown.project_id).maybeSingle(),
+    getRole(rundown.workspace_id),
+  ]);
 
   return (
-    <Page title={rundown.name} back={{ href: `/p/${rundown.project_id}`, label: "Project" }}>
-      <p className="mb-4 text-sm text-neutral-500">Editor coming soon. Items in order:</p>
-      <ol className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-        {sorted.map((item, i) => (
-          <li key={item.id} className="flex justify-between px-4 py-2 font-mono text-sm">
-            <span>{formatDuration(timings[i].offsetSeconds)} {item.title}</span>
-            <span>{item.kind === "item" ? formatDuration(item.duration_seconds) : ""}</span>
-          </li>
-        ))}
-      </ol>
-    </Page>
+    <RundownEditor
+      initial={{
+        rundown: {
+          id: rundown.id,
+          name: rundown.name,
+          scheduled_start: rundown.scheduled_start,
+          target_end: rundown.target_end,
+          status: rundown.status,
+        },
+        columns: columns ?? [],
+        items: items ?? [],
+      }}
+      live={live?.current_item_id ? live : null}
+      projectHref={`/p/${rundown.project_id}`}
+      projectName={project?.name ?? "Project"}
+      timeZone={project?.time_zone ?? "UTC"}
+      editable={canEdit(role)}
+    />
   );
 }
