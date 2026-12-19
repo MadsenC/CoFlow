@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RichText } from "@/components/RichText";
-import { cellOf, cellText, formatClockTime, overUnderLabel } from "@/lib/show-views";
+import { columnCellText, formatClockTime, overUnderLabel } from "@/lib/show-views";
 import { formatDuration } from "@/lib/timing";
 import { deriveShow } from "./derive";
 import { Clock, Countdown, StatusBanner } from "./parts";
@@ -106,7 +106,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                   className={`border-b border-line align-top ${isCurrent ? "bg-warn/15 shadow-[inset_4px_0_0] shadow-amber-500" : isNext ? "bg-warn/10" : ""} ${isPast ? "text-faint" : ""}`}
                 >
                   <td className="px-4 py-2 font-mono whitespace-nowrap tabular-nums">
-                    {time(timing.plannedStart) || formatDuration(timing.offsetSeconds)}
+                    {item.hide_time ? null : time(timing.plannedStart) || formatDuration(timing.offsetSeconds)}
                     {projected != null && projected !== timing.plannedStart && (
                       <div className="text-xs text-muted">≈ {time(projected)}</div>
                     )}
@@ -119,7 +119,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
                     {isCurrent ? <span className="rounded bg-surface-3 px-1.5 py-0.5"><Countdown remaining={show.remaining} /></span> : formatDuration(item.duration_seconds)}
                   </td>
                   {data.columns.map((c) => (
-                    <td key={c.id} className="px-2 py-2 whitespace-pre-line"><RichText value={cellText(cellOf(item.cells, c.id))} /></td>
+                    <td key={c.id} className="px-2 py-2 whitespace-pre-line"><RichText value={columnCellText(c, item, tz)} /></td>
                   ))}
                 </tr>
               );

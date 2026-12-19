@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { guestViewData } from "@/components/views/data";
 import { DisplayView } from "@/components/views/DisplayView";
 import { FollowView } from "@/components/views/FollowView";
+import { PrompterView } from "@/components/views/PrompterView";
 import { TimerView } from "@/components/views/TimerView";
 import { createClient } from "@/lib/supabase/server";
 import { loadGuestView } from "./actions";
@@ -16,6 +17,8 @@ export default async function GuestPage({ params }: PageProps<"/g/[token]">) {
   const { token } = await params;
   const initial = await guestViewData(await createClient(), token);
   if (!initial?.view) notFound();
+  const load = loadGuestView.bind(null, token);
+  if (initial.view === "prompter") return <PrompterView initial={initial} load={load} source={null} />;
   const View = VIEWS[initial.view];
-  return <View initial={initial} load={loadGuestView.bind(null, token)} />;
+  return <View initial={initial} load={load} />;
 }

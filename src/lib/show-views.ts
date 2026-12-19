@@ -75,3 +75,27 @@ export function cellText(value: Json | undefined): string {
 export function cellOf(cells: Json, columnId: string): Json | undefined {
   return cells && typeof cells === "object" && !Array.isArray(cells) ? cells[columnId] : undefined;
 }
+
+/**
+ * Display text for a cell, by column type: timestamps as clock times, and over/under from the
+ * item's logged actual time (blank where it isn't loaded or logged).
+ */
+export function columnCellText(
+  column: { id: string; type: string },
+  item: { cells: Json; kind?: string; duration_seconds?: number; actual_seconds?: number | null },
+  timeZone: string,
+): string {
+  if (column.type === "over_under") {
+    if (item.kind === "header" || item.actual_seconds == null) return "";
+    const d = item.actual_seconds - (item.duration_seconds ?? 0);
+    const abs = Math.abs(d);
+    const mmss = `${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, "0")}`;
+    return d === 0 ? "On time" : `${d > 0 ? "+" : "-"}${mmss}`;
+  }
+  const value = cellOf(item.cells, column.id);
+  if (column.type === "timestamp" && typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? formatClockTime(ms, timeZone, true) : "";
+  }
+  return cellText(value);
+}
