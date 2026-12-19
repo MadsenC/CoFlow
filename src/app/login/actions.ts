@@ -2,6 +2,8 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { createClient as createPlainClient } from "@supabase/supabase-js";
+import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 import { friendlyAuthError, safeNext } from "@/lib/auth-messages";
 
@@ -16,10 +18,15 @@ export async function sendMagicLink(formData: FormData) {
 
   // Send the link back to the host the person is using, so the session cookie lands there.
   const origin = (await headers()).get("origin") ?? process.env.NEXT_PUBLIC_SITE_URL ?? "";
-  const supabase = await createClient();
+  // Implicit flow, not PKCE: a PKCE link only works in the browser that asked for it, so links
+  // opened from a phone's mail app fail. The default email's link lands on /auth/callback with the
+  // session in the URL hash; our custom template (supabase/templates) uses /auth/confirm instead.
+  const supabase = createPlainClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: `${origin}/auth/confirm?next=${encodeURIComponent(next)}` },
+    options: { emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(next)}` },
   });
   if (error) redirect(loginUrl({ error: friendlyAuthError(error.message), email, next }));
   redirect(loginUrl({ sent: email, next }));
