@@ -120,6 +120,8 @@ export type GuestLink = {
 export type GuestRundown = {
   view: GuestView;
   rundown: Omit<Rundown, "workspace_id">;
+  /** Added in 20261218120000_show_views.sql. */
+  project: Pick<Project, "name" | "time_zone">;
   columns: Omit<RundownColumn, "workspace_id">[];
   items: Omit<RundownItem, "workspace_id" | "updated_by">[];
   live: Omit<RundownLiveState, "workspace_id" | "caller_id"> | null;
@@ -148,6 +150,8 @@ export type Database = {
         Returns: undefined;
       };
       guest_rundown: { Args: { link_token: string }; Returns: Json };
+      duplicate_rundown: { Args: { src: string; new_name?: string; target_project?: string }; Returns: string };
+      duplicate_project: { Args: { src: string; new_name?: string }; Returns: string };
       workspace_role_of: { Args: { ws: string }; Returns: WorkspaceRole | null };
       is_member: { Args: { ws: string }; Returns: boolean };
       can_edit: { Args: { ws: string }; Returns: boolean };

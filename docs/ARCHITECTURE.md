@@ -51,6 +51,10 @@ Rules: headers have no duration. Planned start = scheduled start + durations abo
 
 `rundowns`, `rundown_columns`, `rundown_items`, and `rundown_live_state` are in the `supabase_realtime` publication, so clients can subscribe to `postgres_changes` filtered by `rundown_id`. Realtime respects RLS. Use a channel named `rundown:<id>` for broadcast and presence. Timers must compute from `item_started_at` (server time) and correct for the device's clock offset.
 
+## Duplication
+
+`duplicate_rundown(src, new_name?, target_project?)` and `duplicate_project(src, new_name?)` copy content in one transaction, remapping custom cell values to the new column ids. They run as the caller, so RLS limits them to owners and editors.
+
 ## Code layout
 
 | Path | What lives there |
@@ -61,5 +65,7 @@ Rules: headers have no duration. Planned start = scheduled start + durations abo
 | `src/lib/auth.ts` | `requireUser()`, `getRole()`, `canEdit()` |
 | `src/lib/timing.ts`, `ordering.ts` | Shared pure logic |
 | `src/components/ui.tsx` | Minimal shared UI primitives |
+| `src/components/views/` | Show views (follow, timer, display, print) shared by `/r/[id]/(follow\|timer\|display\|print)` and `/g/[token]`. `useLiveView` keeps them current and corrects the device clock; `data.ts` loads members' and guests' data into one `ViewData` shape. |
+| `src/lib/show-views.ts` | Pure helpers for the views: clock offset, now/next, timer colours, time-zone formatting |
 
 Next.js 16 note: this version has breaking changes from older Next.js (proxy instead of middleware, async `params`/`cookies`, Cache Components on). Read `node_modules/next/dist/docs/` before using an unfamiliar API.
