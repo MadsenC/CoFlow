@@ -2,6 +2,8 @@
 // Live show page: the caller cues items; everyone else follows the current item automatically.
 
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
+import { plainText } from "@/lib/rich-text";
+import { RichText } from "@/components/RichText";
 import type { RundownLiveState } from "@/lib/database.types";
 import { cuePointers, isTypingTarget } from "@/lib/realtime/cue";
 import { useNow, useRundownSync, useServerClock } from "@/lib/realtime/hooks";
@@ -153,9 +155,9 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
                 <span className="text-muted">{showStarted ? "Show ended" : "Not started"}</span>
               )}
             </p>
-            <h2 className="mt-1 truncate text-3xl font-semibold tracking-tight">{current?.title || (current ? "Untitled" : rundown.name)}</h2>
+            <h2 className="mt-1 truncate text-3xl font-semibold tracking-tight">{plainText(current?.title ?? "") || (current ? "Untitled" : rundown.name)}</h2>
             <p className="mt-1 truncate text-sm text-muted">
-              {next ? <>Next: {next.title || "Untitled"}</> : current ? "Last item" : null}
+              {next ? <>Next: {plainText(next.title) || "Untitled"}</> : current ? "Last item" : null}
             </p>
           </div>
 
@@ -227,7 +229,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
           if (item.kind === "header") {
             return (
               <li key={item.id} className="mt-6 mb-2 border-b border-line-strong pb-1 text-sm font-semibold tracking-wide text-fg uppercase">
-                {item.title || "Segment"}
+                {plainText(item.title) || "Segment"}
               </li>
             );
           }
@@ -255,8 +257,8 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
               </span>
               <span className="font-mono text-sm tabular-nums">{formatDuration(item.duration_seconds)}</span>
               <div className="min-w-0">
-                <p className="font-medium">{item.title || "Untitled"}</p>
-                {item.notes && <p className="mt-0.5 text-sm whitespace-pre-line text-muted">{item.notes}</p>}
+                <p className="font-medium">{item.title ? <RichText value={item.title} /> : "Untitled"}</p>
+                {item.notes && <p className="mt-0.5 text-sm whitespace-pre-line text-muted"><RichText value={item.notes} /></p>}
                 {visibleColumns.length > 0 && (
                   <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
                     {visibleColumns.map((c) => {
@@ -264,7 +266,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
                       return text ? (
                         <div key={c.id} className="flex gap-1">
                           <dt className="font-medium text-muted">{c.name}:</dt>
-                          <dd>{text}</dd>
+                          <dd><RichText value={text} /></dd>
                         </div>
                       ) : null;
                     })}

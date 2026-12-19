@@ -174,7 +174,7 @@ export function Row({
               label={`Title of ${label}`}
               placeholder={isTitle ? "Title" : isBand ? "Segment" : "Untitled"}
               disabled={!canEdit}
-              multiline={!isBand}
+              rich={!isBand}
               className={isTitle ? "text-2xl font-bold tracking-tight italic" : isBand ? "text-base font-bold tracking-wide uppercase" : "font-medium"}
               onCommit={(title) => patchItem(item, { title })}
             />
@@ -275,7 +275,7 @@ export function Row({
 
       {!isBand && (
         <td className={`${cell} px-0.5`}>
-          <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!canEdit} multiline onCommit={(notes) => patchItem(item, { notes })} />
+          <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!canEdit} rich onCommit={(notes) => patchItem(item, { notes })} />
         </td>
       )}
 
@@ -544,7 +544,7 @@ function CustomCell({ column, value, row, label, disabled, onCommit }: { column:
       col={column.id}
       label={label}
       disabled={disabled}
-      multiline={column.type === "text"}
+      rich={column.type === "text"}
       type={column.type === "number" ? "number" : column.type === "time" ? "time" : "text"}
       onCommit={(v) => {
         const trimmed = v.trim();

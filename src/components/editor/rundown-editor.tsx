@@ -27,7 +27,9 @@ import {
   zonedInputToUtc,
   type LiveState,
 } from "@/lib/timing";
-import { focusCell } from "./cells";
+import { TEXT_COLOR_HEX } from "@/components/RichText";
+import { TEXT_COLORS, plainText, type Format, type TextColor } from "@/lib/rich-text";
+import { activeRichCell, focusCell, formatTextarea } from "./cells";
 import { ColumnManager } from "./column-manager";
 import { verticalOnly } from "./dnd";
 import { Popover, Row, RowActionsMenu, type RowActions } from "./editor-row";
@@ -129,6 +131,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [clip, setClip] = useState<EditorItem | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   // Cell to focus once a newly inserted row has rendered.
   const pendingFocus = useRef<{ row: number; col: string } | null>(null);
   const now = useNow(live != null);
@@ -152,8 +156,21 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   const liveOverUnder = liveNow ? liveOverUnderSeconds(items, liveNow, now) : null;
 
   // Rows to draw: skip rows under a collapsed segment, and hidden rows if the person chose to.
+  // While searching, show matching rows (and the segments they sit in) even inside collapsed segments.
+  const q = query.trim().toLowerCase();
   const shown = useMemo(() => {
     const out: number[] = [];
+    if (q) {
+      let header: number | null = null;
+      items.forEach((item, index) => {
+        if (item.kind === "header") header = index;
+        if (item.hidden && view.hideHiddenRows) return;
+        if (!rowText(item).includes(q)) return;
+        if (item.kind === "item" && header != null && !out.includes(header)) out.push(header);
+        out.push(index);
+      });
+      return out;
+    }
     let inCollapsed = false;
     items.forEach((item, index) => {
       if (item.kind === "header") inCollapsed = collapsed.has(item.id) && !item.title_row;
@@ -162,7 +179,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
       out.push(index);
     });
     return out;
-  }, [items, collapsed, view.hideHiddenRows]);
+  }, [items, collapsed, view.hideHiddenRows, q]);
+  const matchCount = q ? shown.filter((i) => rowText(items[i]!).includes(q)).length : 0;
 
   const selectedIndex = selectedId ? items.findIndex((i) => i.id === selectedId) : -1;
   const selected = selectedIndex >= 0 ? items[selectedIndex]! : null;
@@ -301,6 +319,11 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
   // --- Keyboard: act on the selected row when nobody is typing in a cell -----------------
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   const onEditorKey = (e: KeyboardEvent) => {
+    if (!isTyping(e.target) && e.key === "/" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      searchRef.current?.focus();
+      return;
+    }
     if (isTyping(e.target) || !selected) return;
     const mod = e.metaKey || e.ctrlKey;
     const shownPos = shown.indexOf(selectedIndex);
@@ -473,6 +496,8 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
         <TimeField label="Start" value={rundown.scheduled_start} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("scheduled_start", v)} />
         <TimeField label="Target end" value={rundown.target_end} timeZone={timeZone} disabled={!editable} onCommit={(v) => patchRundownTime("target_end", v)} />
         <span className="text-xs text-faint">{timeZone}</span>
+        {editable && <FormatBar />}
+        <SearchBox inputRef={searchRef} value={query} onChange={setQuery} matches={q ? matchCount : null} />
 
         {selected && (
           <SelectionPill
@@ -600,7 +625,7 @@ export function RundownEditor({ initial, live, projectHref, projectName, sibling
               </SortableContext>
             </table>
           </DndContext>
-          {editable && items.length > 0 && (
+          {editable && items.length > 0 && !q && (
             <button
               type="button"
               onClick={() => insertItem(items.length - 1, "item")}
@@ -827,5 +852,125 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
         <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform duration-200 ${on ? "translate-x-4" : ""}`} />
       </span>
     </button>
+  );
+}
+
+/** Searchable text of a row: title, notes and custom cells, without formatting markers. */
+function rowText(item: EditorItem): string {
+  const cells = Object.values(cellsOf(item)).map((v) => (v == null ? "" : String(v)));
+  return [item.title, item.notes, ...cells].map(plainText).join("\n").toLowerCase();
+}
+
+function SearchBox({ inputRef, value, onChange, matches }: { inputRef: React.RefObject<HTMLInputElement | null>; value: string; onChange: (v: string) => void; matches: number | null }) {
+  return (
+    <label className="relative flex items-center">
+      <span className="pointer-events-none absolute left-3 text-faint" aria-hidden>
+        <svg viewBox="0 0 16 16" className="size-3.5">
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        role="searchbox"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && (onChange(""), e.currentTarget.blur())}
+        placeholder="Search"
+        aria-label="Search rows"
+        className="w-40 rounded-full border border-line bg-bg py-1 pr-12 pl-8 text-sm transition-[width,border-color] duration-200 focus:w-60 focus:border-accent focus:outline-none"
+      />
+      <span className="pointer-events-none absolute right-3 text-[11px] text-faint">{matches != null ? `${matches} found` : <kbd className="font-sans">/</kbd>}</span>
+    </label>
+  );
+}
+
+/** Bold, italic, underline, text color and highlight for the cell being edited, like Shoflo's toolbar. */
+function FormatBar() {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const update = () => setActive(activeRichCell() != null);
+    const later = () => setTimeout(update, 0); // focus has moved by the next tick
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", later);
+    return () => {
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", later);
+    };
+  }, []);
+  const apply = (format: Format | "clear") => {
+    const el = activeRichCell();
+    if (el) formatTextarea(el, format);
+  };
+  const keep = (e: React.MouseEvent) => e.preventDefault(); // keep focus (and the selection) in the cell
+  const btn = "flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent";
+  return (
+    <div role="toolbar" aria-label="Text formatting" title={active ? undefined : "Click into a cell to format text"} className="flex items-center gap-0.5 rounded-full border border-line bg-bg px-1.5 py-0.5">
+      <button type="button" className={`${btn} font-bold`} disabled={!active} onMouseDown={keep} onClick={() => apply("bold")} aria-label="Bold (⌘B)" title="Bold (⌘B)">
+        B
+      </button>
+      <button type="button" className={`${btn} italic`} disabled={!active} onMouseDown={keep} onClick={() => apply("italic")} aria-label="Italic (⌘I)" title="Italic (⌘I)">
+        I
+      </button>
+      <button type="button" className={`${btn} underline underline-offset-2`} disabled={!active} onMouseDown={keep} onClick={() => apply("underline")} aria-label="Underline (⌘U)" title="Underline (⌘U)">
+        U
+      </button>
+      <span className="mx-1 h-4 w-px bg-line" />
+      <ColorPicker kind="color" disabled={!active} onPick={(c) => apply({ color: c })} />
+      <ColorPicker kind="highlight" disabled={!active} onPick={(c) => apply({ highlight: c })} />
+      <button type="button" className={btn} disabled={!active} onMouseDown={keep} onClick={() => apply("clear")} aria-label="Clear formatting" title="Clear formatting">
+        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+          <path d="M4 3h9M8.5 3L6 13M3 13h5M11 10l4 4M15 10l-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+function ColorPicker({ kind, disabled, onPick }: { kind: "color" | "highlight"; disabled: boolean; onPick: (c: TextColor) => void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const label = kind === "color" ? "Text color" : "Highlight";
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={disabled}
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-sm transition-colors hover:bg-surface-3 disabled:opacity-35 disabled:hover:bg-transparent"
+      >
+        {kind === "color" ? (
+          <span className="font-semibold underline decoration-[#e5484d] decoration-[3px] underline-offset-2">A</span>
+        ) : (
+          <span className="rounded-[3px] bg-[#ffc53d] px-1 text-xs font-semibold text-neutral-900">A</span>
+        )}
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)}>
+        <div className="flex gap-1.5 p-1" onMouseDown={(e) => e.preventDefault()}>
+          {TEXT_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`${label}: ${c}`}
+              title={c[0]!.toUpperCase() + c.slice(1)}
+              onClick={() => {
+                onPick(c);
+                setOpen(false);
+              }}
+              className="flex size-7 items-center justify-center rounded-md text-sm font-bold transition-transform hover:scale-110"
+              style={kind === "color" ? { color: TEXT_COLOR_HEX[c].fg } : { background: TEXT_COLOR_HEX[c].bg, color: TEXT_COLOR_HEX[c].ink }}
+            >
+              A
+            </button>
+          ))}
+        </div>
+      </Popover>
+    </>
   );
 }

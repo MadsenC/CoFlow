@@ -3,6 +3,8 @@
 // Spreadsheet-style cells. Each cell keeps a local draft while focused and commits on blur
 // or Enter, so remote updates show immediately in cells nobody is typing in.
 import { useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { RichText } from "@/components/RichText";
+import { applyFormat, clearFormat, type Format } from "@/lib/rich-text";
 
 /** Focus the cell at a row index and column key, if it exists. */
 export function focusCell(row: number, col: string) {
@@ -29,9 +31,12 @@ type TextCellProps = {
   className?: string;
   /** Wraps long text and grows to fit; Shift+Enter adds a line break. */
   multiline?: boolean;
+  /** Shows inline formatting (bold, colors...) when not editing. Implies multiline. ⌘B/⌘I/⌘U format the selection. */
+  rich?: boolean;
 };
 
-export function TextCell({ value, onCommit, row, col, label, disabled, type = "text", placeholder, className = "", multiline = false }: TextCellProps) {
+export function TextCell({ value, onCommit, row, col, label, disabled, type = "text", placeholder, className = "", multiline = false, rich = false }: TextCellProps) {
+  if (rich) multiline = true;
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -52,6 +57,14 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    if (rich && (e.metaKey || e.ctrlKey) && e.currentTarget instanceof HTMLTextAreaElement) {
+      const format = ({ b: "bold", i: "italic", u: "underline" } as const)[e.key.toLowerCase() as "b" | "i" | "u"];
+      if (format) {
+        e.preventDefault();
+        formatTextarea(e.currentTarget, format);
+        return;
+      }
+    }
     if (e.key === "Enter" && multiline && (e.shiftKey || e.altKey)) return; // newline
     if (e.key === "Enter") {
       e.preventDefault();
@@ -62,9 +75,31 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
     }
   }
 
+  if (rich && !editing)
+    return (
+      <div
+        data-cell={`${row}:${col}`}
+        role="textbox"
+        aria-label={label}
+        aria-readonly={disabled || undefined}
+        tabIndex={disabled ? -1 : 0}
+        onFocus={() => {
+          if (disabled) return;
+          setDraft(value);
+          setEditing(true);
+          setInvalid(false);
+        }}
+        className={`${cellClass} min-h-8 cursor-text whitespace-pre-wrap ${disabled ? "cursor-default" : ""} ${invalid ? "bg-live/10 shadow-[inset_0_0_0_2px_var(--live)]" : ""} ${className}`}
+      >
+        {value ? <RichText value={value} /> : <span className="text-faint">{placeholder}</span>}
+      </div>
+    );
+
   if (multiline)
     return (
       <AutoTextarea
+        autoFocus={rich}
+        data-rich={rich || undefined}
         data-cell={`${row}:${col}`}
         aria-label={label}
         value={editing ? draft : value}
@@ -145,4 +180,22 @@ function AutoTextarea(props: ComponentProps<"textarea">) {
     el.style.height = `${el.scrollHeight}px`;
   }, [props.value]);
   return <textarea ref={ref} rows={1} {...props} />;
+}
+
+/**
+ * Applies a format to the focused rich cell's selection, going through the native value setter
+ * so React sees the change as typing.
+ */
+export function formatTextarea(el: HTMLTextAreaElement, format: Format | "clear") {
+  const { selectionStart: start, selectionEnd: end, value } = el;
+  const next = format === "clear" ? clearFormat(value, start, end) : applyFormat(value, start, end, format);
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, next.text);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.setSelectionRange(next.start, next.end);
+}
+
+/** The rich cell being edited, if any. */
+export function activeRichCell(): HTMLTextAreaElement | null {
+  const el = document.activeElement;
+  return el instanceof HTMLTextAreaElement && el.dataset.rich ? el : null;
 }
