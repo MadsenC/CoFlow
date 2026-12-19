@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Input, Select, buttonStyles } from "@/components/ui";
+import { Input, Select, buttonStyles, pillStyles } from "@/components/ui";
 import { SubmitButton } from "@/components/SubmitButton";
 import { duplicateProject } from "@/components/views/actions";
 import { updateProject } from "@/app/p/[projectId]/actions";
@@ -21,10 +21,10 @@ export function EventActions({ event, layout }: { event: EventSummary; layout: "
     <>
       {layout === "buttons" ? (
         <>
-          <button type="button" className={buttonStyles.secondary} onClick={() => setOpen("edit")}>
+          <button type="button" className={pillStyles.secondary} onClick={() => setOpen("edit")}>
             Edit event
           </button>
-          <button type="button" className={buttonStyles.secondary} onClick={() => setOpen("duplicate")}>
+          <button type="button" className={pillStyles.secondary} onClick={() => setOpen("duplicate")}>
             Duplicate event
           </button>
         </>
@@ -58,15 +58,15 @@ function RowMenu({ name, onPick }: { name: string; onPick: (o: Open) => void }) 
   };
   return (
     <div ref={ref} className="relative">
-      <button type="button" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${buttonStyles.ghost} px-2`}>
+      <button type="button" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${pillStyles.ghost} size-8 px-0!`}>
         ⋯
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-40 mt-1 w-44 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-xl shadow-black/15">
-          <button type="button" role="menuitem" onClick={() => pick("edit")} className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-surface-3">
+        <div role="menu" className="absolute right-0 z-40 mt-1 w-44 animate-pop-in rounded-xl border border-line-strong bg-surface-2 p-1.5 shadow-2xl shadow-black/20">
+          <button type="button" role="menuitem" onClick={() => pick("edit")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-3">
             Rename or edit…
           </button>
-          <button type="button" role="menuitem" onClick={() => pick("duplicate")} className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-surface-3">
+          <button type="button" role="menuitem" onClick={() => pick("duplicate")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-3">
             Duplicate…
           </button>
         </div>
@@ -87,9 +87,9 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className="m-auto w-full max-w-lg rounded-xl border border-line-strong bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/40"
+      className="m-auto w-full max-w-lg animate-pop-in rounded-2xl border border-line bg-bg p-0 text-fg shadow-2xl backdrop:bg-black/40"
     >
-      <div className="p-5">
+      <div className="p-6">
         <h2 className="mb-4 text-lg font-semibold">{title}</h2>
         {children}
       </div>

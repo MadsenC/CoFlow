@@ -28,6 +28,10 @@ Defined in `supabase/migrations/`. Types for supabase-js are in `src/lib/databas
 | `rundown_items` | Rows, ordered by `position`. `kind` is `item` or `header`. Built-in fields: `title`, `duration_seconds`, `notes`. Custom column values live in `cells` as `{ [column_id]: value }`. |
 | `rundown_live_state` | One row per rundown (created by trigger): current item, when it started, the caller, and accumulated over/under. Drives every follow view. |
 | `guest_links` | Revocable read-only links with a `view` of `follow`, `timer`, or `display`. |
+| `event_crew` | An event's crew list: name, role, email, phone, notes. |
+| `event_folders` / `event_files` | Files uploaded to an event, optionally in folders. Deleting a folder moves its files to the top level. The bytes live in the private `event-files` storage bucket at `<workspace_id>/<project_id>/<file>`; storage policies check membership from the first path segment. |
+
+`projects.logo_path` points at the event logo in the same bucket. `rundowns.is_template` marks a rundown as a starting point: new rundowns can copy any template in the workspace (via `duplicate_rundown`, with times cleared). Pages hand out short-lived signed URLs for files and logos.
 
 Every content row has `workspace_id`. On child tables a trigger copies it from the parent, so clients never set it themselves.
 
