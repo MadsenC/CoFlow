@@ -1,5 +1,5 @@
 import "server-only";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { WorkspaceRole } from "@/lib/database.types";
 
@@ -20,3 +20,18 @@ export async function getRole(workspaceId: string): Promise<WorkspaceRole | null
 }
 
 export const canEdit = (role: WorkspaceRole | null) => role === "owner" || role === "editor";
+
+/** True if the signed-in user is CoFlow staff (a row in platform_admins). */
+export async function isPlatformAdmin(): Promise<boolean> {
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("is_platform_admin");
+  return data === true;
+}
+
+/** Signed-in platform admin, or a 404 for everyone else. */
+export async function requireAdmin() {
+  const user = await requireUser();
+  const { data } = await user.supabase.rpc("is_platform_admin");
+  if (data !== true) notFound();
+  return user;
+}
