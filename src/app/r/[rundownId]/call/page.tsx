@@ -29,9 +29,9 @@ export default async function CallShowPage({ params }: PageProps<"/r/[rundownId]
 
   return (
     <>
-      <header className="flex items-center justify-between gap-4 border-b border-neutral-200 bg-white px-6 py-3">
+      <header className="flex items-center justify-between gap-4 border-b border-line bg-surface px-6 py-3">
         <div className="min-w-0">
-          <Link href={`/p/${snapshot.rundown.project_id}`} className="text-sm text-neutral-500 hover:text-neutral-900">
+          <Link href={`/p/${snapshot.rundown.project_id}`} className="text-sm text-muted hover:text-fg">
             ← Project
           </Link>
           <h1 className="truncate text-lg font-semibold">{snapshot.rundown.name}</h1>

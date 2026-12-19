@@ -4,7 +4,7 @@
 // and rolls back if the result has an error. RLS decides who may write; these actions only
 // whitelist fields and turn "0 rows updated" (no edit rights) into an error.
 import { requireUser } from "@/lib/auth";
-import type { ColumnType, Json } from "@/lib/database.types";
+import { ROW_COLORS, type ColumnType, type Json, type RowColor } from "@/lib/database.types";
 import type { ColumnPatch, ItemPatch, RundownPatch } from "@/components/editor/rundown-state";
 
 export type ActionResult = { error?: string };
@@ -16,6 +16,12 @@ function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): 
   const out = {} as Pick<T, K>;
   for (const k of keys) if (obj[k] !== undefined) out[k] = obj[k];
   return out;
+}
+
+function validItemExtras(row: { color?: unknown; hard_start?: unknown }) {
+  if (row.color != null && !(ROW_COLORS as readonly unknown[]).includes(row.color)) return false;
+  if (row.hard_start != null && (typeof row.hard_start !== "string" || Number.isNaN(Date.parse(row.hard_start)))) return false;
+  return true;
 }
 
 function validDuration(n: unknown) {
@@ -43,16 +49,28 @@ export async function updateRundown(id: string, input: RundownPatch): Promise<Ac
 
 export async function insertItem(
   rundownId: string,
-  input: { id: string; position: string; kind: "item" | "header"; title?: string; duration_seconds?: number; notes?: string; cells?: Json },
+  input: {
+    id: string;
+    position: string;
+    kind: "item" | "header";
+    title?: string;
+    duration_seconds?: number;
+    notes?: string;
+    cells?: Json;
+    color?: RowColor | null;
+    hard_start?: string | null;
+  },
 ): Promise<ActionResult> {
-  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells"] as const);
+  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start"] as const);
+  if (!validItemExtras(row)) return { error: "Invalid row color or start time." };
   if (row.duration_seconds !== undefined && !validDuration(row.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
   return done(supabase.from("rundown_items").insert({ ...row, rundown_id: rundownId, updated_by: userId }).select("id"));
 }
 
 export async function updateItem(id: string, input: ItemPatch): Promise<ActionResult> {
-  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes"] as const);
+  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start"] as const);
+  if (!validItemExtras(patch)) return { error: "Invalid row color or start time." };
   if (patch.duration_seconds !== undefined && !validDuration(patch.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
   return done(supabase.from("rundown_items").update({ ...patch, updated_by: userId }).eq("id", id).select("id"));

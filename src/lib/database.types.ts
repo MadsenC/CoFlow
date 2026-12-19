@@ -89,10 +89,14 @@ export type RundownItem = {
   duration_seconds: number;
   notes: string;
   cells: Json;
+  color: RowColor | null;
+  hard_start: string | null;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
 };
+export const ROW_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export type RowColor = (typeof ROW_COLORS)[number];
 export type RundownLiveState = {
   rundown_id: string;
   workspace_id: string;
@@ -178,7 +182,7 @@ export type Database = {
       is_member: { Args: { ws: string }; Returns: boolean };
       can_edit: { Args: { ws: string }; Returns: boolean };
       is_owner: { Args: { ws: string }; Returns: boolean };
-      // Platform admin (20261219010000_platform_admin.sql). Reads return AdminWorkspaceSummary[] / AdminWorkspace.
+      // Platform admin (20261219020000_platform_admin.sql). Reads return AdminWorkspaceSummary[] / AdminWorkspace.
       is_platform_admin: { Args: Record<string, never>; Returns: boolean };
       admin_workspaces: { Args: Record<string, never>; Returns: Json };
       admin_workspace: { Args: { ws: string }; Returns: Json };

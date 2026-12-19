@@ -5,6 +5,8 @@ export type TimedItem = {
   id: string;
   kind: "item" | "header";
   duration_seconds: number;
+  /** Fixed start time (ISO). The item starts then regardless of what runs before it; later items follow it. */
+  hard_start?: string | null;
 };
 
 export type LiveState = {
@@ -21,7 +23,11 @@ export type ItemTiming = {
   offsetSeconds: number;
   /** Projected start given the live state, ms. Null when not live or the item already ran. */
   projectedStart: number | null;
+  /** For a hard-start item: seconds of slack before it (+) or overlap into it (-) from the item before. */
+  gapSeconds: number | null;
 };
+
+const hardStartOf = (i: TimedItem) => (i.hard_start ? Date.parse(i.hard_start) : null);
 
 const durationOf = (i: TimedItem) => (i.kind === "header" ? 0 : i.duration_seconds);
 
@@ -35,8 +41,9 @@ export function plannedOverUnderSeconds(
   scheduledStart: number | null,
   targetEnd: number | null,
 ): number | null {
-  if (scheduledStart == null || targetEnd == null) return null;
-  return Math.round((scheduledStart + totalDurationSeconds(items) * 1000 - targetEnd) / 1000);
+  const end = plannedEnd(items, scheduledStart);
+  if (end == null || targetEnd == null) return null;
+  return Math.round((end - targetEnd) / 1000);
 }
 
 /** Seconds elapsed on the current item. Negative clock skew is clamped to 0. */
@@ -61,10 +68,19 @@ export function computeTimings(
 ): ItemTiming[] {
   const currentIndex = live?.current_item_id ? items.findIndex((i) => i.id === live.current_item_id) : -1;
   let offset = 0;
+  // Planned clock time where the next item starts; null until a scheduled or hard start anchors it.
+  let cursor: number | null = scheduledStart;
   let projectedCursor: number | null = null;
 
   return items.map((item, index) => {
-    const plannedStart = scheduledStart == null ? null : scheduledStart + offset * 1000;
+    const hard = item.kind === "item" ? hardStartOf(item) : null;
+    let gapSeconds: number | null = null;
+    if (hard != null) {
+      if (cursor != null) gapSeconds = Math.round((hard - cursor) / 1000);
+      if (scheduledStart != null) offset = Math.round((hard - scheduledStart) / 1000);
+      cursor = hard;
+    }
+    const plannedStart = cursor;
     let projectedStart: number | null = null;
 
     if (live && currentIndex >= 0 && index >= currentIndex) {
@@ -73,13 +89,15 @@ export function computeTimings(
         const remaining = Math.max(0, durationOf(item) - elapsedSeconds(live, now));
         projectedCursor = now + remaining * 1000;
       } else {
-        projectedStart = projectedCursor;
-        projectedCursor = (projectedCursor ?? now) + durationOf(item) * 1000;
+        // A hard start waits for its time if the show is running early.
+        projectedStart = hard != null && projectedCursor != null ? Math.max(projectedCursor, hard) : projectedCursor;
+        projectedCursor = (projectedStart ?? now) + durationOf(item) * 1000;
       }
     }
 
-    const timing = { id: item.id, plannedStart, offsetSeconds: offset, projectedStart };
+    const timing = { id: item.id, plannedStart, offsetSeconds: offset, projectedStart, gapSeconds };
     offset += durationOf(item);
+    if (cursor != null) cursor += durationOf(item) * 1000;
     return timing;
   });
 }
@@ -111,8 +129,13 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 /** Planned end of the show, ms. Null if the rundown has no scheduled start. */
+/** When the last item ends, counting hard starts. Null if nothing anchors the rundown to the clock. */
 export function plannedEnd(items: TimedItem[], scheduledStart: number | null): number | null {
-  return scheduledStart == null ? null : scheduledStart + totalDurationSeconds(items) * 1000;
+  if (items.length === 0) return scheduledStart;
+  const timings = computeTimings(items, scheduledStart, null, 0);
+  const lastIndex = items.length - 1;
+  const lastStart = timings[lastIndex]!.plannedStart;
+  return lastStart == null ? null : lastStart + durationOf(items[lastIndex]!) * 1000;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,4 +214,27 @@ export function segmentDurations(items: TimedItem[]): Map<string, number> {
     }
   }
   return totals;
+}
+
+/**
+ * Parses a clock time typed by a person ("19:05", "7:05 pm", "7:05:30 PM") and returns that time
+ * on the same local date as `baseMs` in `timeZone`. Null if the text isn't a time.
+ */
+export function withClockTime(baseMs: number, text: string, timeZone: string): number | null {
+  const m = /^\s*(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*([ap])?\.?m?\.?\s*$/i.exec(text);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = Number(m[2] ?? 0);
+  const second = Number(m[3] ?? 0);
+  const meridiem = m[4]?.toLowerCase();
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (meridiem === "p" ? 12 : 0);
+  } else if (m[2] == null) {
+    return null; // a bare number is ambiguous
+  }
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  const date = utcToZonedInput(baseMs, timeZone).slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return zonedInputToUtc(`${date}T${pad(hour)}:${pad(minute)}:${pad(second)}`, timeZone);
 }

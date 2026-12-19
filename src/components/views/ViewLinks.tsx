@@ -13,9 +13,9 @@ export function ViewLinks({ rundownId, current, className = "" }: { rundownId: s
     <nav className={`flex gap-3 text-sm ${className}`}>
       {VIEWS.map(([slug, label]) =>
         slug === current ? (
-          <span key={slug} className="font-medium">{label}</span>
+          <span key={slug} className="font-medium text-fg">{label}</span>
         ) : (
-          <Link key={slug} href={`/r/${rundownId}/${slug}`} className="text-neutral-500 hover:text-neutral-900">
+          <Link key={slug} href={`/r/${rundownId}/${slug}`} className="text-muted hover:text-accent">
             {label}
           </Link>
         ),

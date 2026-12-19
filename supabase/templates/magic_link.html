@@ -1,0 +1,6 @@
+<h2>Sign in to CoFlow</h2>
+<p>Click the button to sign in. It works once and expires in an hour.</p>
+<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&redirect_to={{ .RedirectTo }}" style="display:inline-block;padding:10px 16px;background:#171717;color:#fff;border-radius:6px;text-decoration:none">Sign in to CoFlow</a></p>
+<p>Or enter this code on the sign-in page:</p>
+<p style="font-size:24px;font-weight:600;letter-spacing:4px">{{ .Token }}</p>
+<p style="color:#737373;font-size:13px">If you didn't ask to sign in, you can ignore this email.</p>

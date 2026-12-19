@@ -1,6 +1,70 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* CoFlow design tokens. Light by default, dark when <html class="dark">.
+   Use the semantic names (bg-surface, text-muted, border-line, bg-fg...) rather than raw colors. */
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-live: var(--live);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+}
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --surface-2: #f4f4f5;
+  --surface-3: #e9e9ec;
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
+  --fg: #18181b;
+  --muted: #5f5f68;
+  --faint: #a1a1aa;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-fg: #ffffff;
+  --live: #dc2626;
+  --warn: #d97706;
+  --ok: #16a34a;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #0e0e10;
+  --surface: #161618;
+  --surface-2: #1e1e21;
+  --surface-3: #2a2a2e;
+  --line: #27272a;
+  --line-strong: #3f3f46;
+  --fg: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #6b6b73;
+  --accent: #60a5fa;
+  --accent-strong: #93c5fd;
+  --accent-fg: #0b1220;
+  --live: #f04444;
+  --warn: #f59e0b;
+  --ok: #22c55e;
+}
+
+@layer base {
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 30%, transparent);
+  }
 }

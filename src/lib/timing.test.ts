@@ -14,6 +14,7 @@ import {
   zonedInputToUtc,
   type TimedItem,
 } from "./timing";
+import { withClockTime } from "./timing";
 
 const items: TimedItem[] = [
   { id: "h", kind: "header", duration_seconds: 999 },
@@ -100,5 +101,58 @@ describe("timing", () => {
   it("totals each segment until the next header", () => {
     const withTwo: TimedItem[] = [...items, { id: "h2", kind: "header", duration_seconds: 0 }, { id: "d", kind: "item", duration_seconds: 45 }];
     expect(Object.fromEntries(segmentDurations(withTwo))).toEqual({ h: 210, h2: 45 });
+  });
+});
+
+describe("hard start times", () => {
+  const start = Date.UTC(2027, 0, 21, 15, 0, 0);
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const items = [
+    { id: "a", kind: "item" as const, duration_seconds: 600 },
+    { id: "b", kind: "item" as const, duration_seconds: 300, hard_start: iso(start + 900_000) },
+    { id: "c", kind: "item" as const, duration_seconds: 60 },
+  ];
+
+  it("starts the item at its fixed time and reports the gap before it", () => {
+    const t = computeTimings(items, start, null, 0);
+    expect(t[1]!.plannedStart).toBe(start + 900_000);
+    expect(t[1]!.gapSeconds).toBe(300);
+    expect(t[2]!.plannedStart).toBe(start + 1_200_000);
+    expect(t[2]!.offsetSeconds).toBe(1200);
+  });
+
+  it("reports overlap as a negative gap and moves the planned end", () => {
+    const late = [{ ...items[0]!, duration_seconds: 1200 }, items[1]!, items[2]!];
+    expect(computeTimings(late, start, null, 0)[1]!.gapSeconds).toBe(-300);
+    expect(plannedEnd(late, start)).toBe(start + 1_260_000);
+    expect(plannedOverUnderSeconds(late, start, start + 1_200_000)).toBe(60);
+  });
+
+  it("anchors times after a hard start even without a scheduled start", () => {
+    const t = computeTimings(items, null, null, 0);
+    expect(t[0]!.plannedStart).toBeNull();
+    expect(t[2]!.plannedStart).toBe(start + 1_200_000);
+  });
+
+  it("waits for a hard start when the live show runs early", () => {
+    const now = start + 60_000;
+    const live = { current_item_id: "a", item_started_at: iso(start), accumulated_offset_seconds: 0 };
+    const t = computeTimings(items, start, live, now);
+    expect(t[1]!.projectedStart).toBe(start + 900_000);
+  });
+});
+
+describe("withClockTime", () => {
+  const base = Date.UTC(2027, 0, 21, 15, 0, 0); // 9:00 AM in Chicago
+  const tz = "America/Chicago";
+  it("parses 24-hour and 12-hour times on the same local date", () => {
+    expect(withClockTime(base, "19:05", tz)).toBe(Date.UTC(2027, 0, 22, 1, 5, 0));
+    expect(withClockTime(base, "7:05:30 pm", tz)).toBe(Date.UTC(2027, 0, 22, 1, 5, 30));
+    expect(withClockTime(base, "12:00 AM", tz)).toBe(Date.UTC(2027, 0, 21, 6, 0, 0));
+  });
+  it("rejects text that isn't a clock time", () => {
+    expect(withClockTime(base, "7", tz)).toBeNull();
+    expect(withClockTime(base, "25:00", tz)).toBeNull();
+    expect(withClockTime(base, "soon", tz)).toBeNull();
   });
 });

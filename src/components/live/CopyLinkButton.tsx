@@ -8,7 +8,7 @@ export function CopyLinkButton({ path }: { path: string }) {
   return (
     <button
       type="button"
-      className="rounded-md border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-50"
+      className="rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-surface-3"
       onClick={async () => {
         await navigator.clipboard.writeText(new URL(path, window.location.origin).toString());
         setCopied(true);
