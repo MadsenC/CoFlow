@@ -26,9 +26,11 @@ Production runs on Supabase (database, auth, realtime) and Vercel (the Next.js a
 ## 3. Smoke test
 
 1. Open the production URL, sign in with your email, and click the link.
-2. Create a workspace, project and rundown; add a few items with durations.
-3. Open the call page on one device and the follow view on another; press Next and check the second device follows within a second.
-4. Create a guest link and open it in a private window.
+2. Make yourself a platform admin (once per database) in the SQL Editor:
+   `insert into public.platform_admins (user_id) select id from auth.users where email = '<your email>';`
+3. Open `/admin`, create an organization with yourself (or a tester) as owner, then create a project and rundown in it; add a few items with durations.
+4. Open the call page on one device and the follow view on another; press Next and check the second device follows within a second.
+5. Create a guest link and open it in a private window.
 
 ## Later migrations
 

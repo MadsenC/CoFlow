@@ -18,7 +18,8 @@ Defined in `supabase/migrations/`. Types for supabase-js are in `src/lib/databas
 | Table | Purpose |
 | --- | --- |
 | `profiles` | One per auth user (email, display name). Created by trigger on sign-up. |
-| `workspaces` | The tenant and future billing unit. Created only via `create_workspace(name)`. |
+| `workspaces` | The tenant (one per customer organization) and billing unit. Created only by platform admins via `admin_create_workspace(name, owner_email, plan)`. |
+| `platform_admins` | CoFlow staff who manage customer organizations at `/admin`. Granted in SQL only. |
 | `workspace_members` | User + role (`owner`, `editor`, `viewer`). A workspace always keeps one owner. |
 | `workspace_invites` | Pending invites by email; turned into memberships when that email signs up. Use `invite_member()`. |
 | `projects` | One per event or show. |
@@ -35,6 +36,7 @@ Every content row has `workspace_id`. On child tables a trigger copies it from t
 - Members of a workspace can read everything in it. Owners and editors can write. Owners manage members and the workspace.
 - Policies call `is_member(ws)`, `can_edit(ws)`, `is_owner(ws)` (security definer, so they don't recurse through RLS).
 - Guests never read tables directly. `/g/[token]` calls `guest_rundown(token)`, which returns the rundown, visible columns, items, and live state, or null if the link is unknown, expired, or revoked.
+- Platform admins (`is_platform_admin()`) create workspaces and assign their users through `admin_*` RPCs, which check the role themselves. Admins are not members of customer workspaces, so table policies don't change for them. `create_workspace` is admin-only; customers never create workspaces.
 - The UI hiding a button is never the only check. If something must be prevented, add or tighten a policy and a test for it.
 
 ## Ordering
@@ -73,7 +75,7 @@ Live code lives in `src/lib/realtime/` (hooks and pure helpers) and `src/compone
 
 | Path | What lives there |
 | --- | --- |
-| `src/app/` | `/app` workspaces, `/w/[id]` projects, `/w/[id]/members`, `/p/[id]` rundowns, `/r/[id]` rundown, `/g/[token]` guest view, `/login`, `/auth/*` |
+| `src/app/` | `/admin` customer organizations (platform admins), `/app` workspaces, `/w/[id]` projects, `/w/[id]/members`, `/p/[id]` rundowns, `/r/[id]` rundown, `/g/[token]` guest view, `/login`, `/auth/*` |
 | `src/lib/supabase/` | `server.ts` (server components/actions), `client.ts` (browser, Realtime), `proxy.ts` (session refresh) |
 | `src/proxy.ts` | Next.js proxy (formerly middleware): refreshes the session, redirects signed-out users to `/login` |
 | `src/lib/auth.ts` | `requireUser()`, `getRole()`, `canEdit()` |
