@@ -2,18 +2,19 @@
 
 // Spreadsheet-style cells. Each cell keeps a local draft while focused and commits on blur
 // or Enter, so remote updates show immediately in cells nobody is typing in.
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 
 /** Focus the cell at a row index and column key, if it exists. */
 export function focusCell(row: number, col: string) {
   const el = document.querySelector<HTMLElement>(`[data-cell="${row}:${col}"]`);
   el?.focus();
-  if (el instanceof HTMLInputElement && el.type === "text") el.select();
+  if ((el instanceof HTMLInputElement && el.type === "text") || el instanceof HTMLTextAreaElement) el.select();
   return Boolean(el);
 }
 
+// Focus rings are inset so they are never clipped by neighbouring cells or the scroll container.
 const cellClass =
-  "w-full min-w-0 bg-transparent px-2 py-1.5 outline-none focus:bg-surface-3 focus:ring-2 focus:ring-accent rounded-sm disabled:cursor-default";
+  "block w-full min-w-0 rounded-md bg-transparent px-2 py-1.5 leading-snug outline-none transition-[background-color,box-shadow] duration-150 hover:bg-black/[0.03] focus:bg-bg focus:shadow-[inset_0_0_0_2px_var(--accent)] disabled:cursor-default disabled:hover:bg-transparent dark:hover:bg-white/[0.04]";
 
 type TextCellProps = {
   value: string;
@@ -26,9 +27,11 @@ type TextCellProps = {
   type?: "text" | "number" | "time";
   placeholder?: string;
   className?: string;
+  /** Wraps long text and grows to fit; Shift+Enter adds a line break. */
+  multiline?: boolean;
 };
 
-export function TextCell({ value, onCommit, row, col, label, disabled, type = "text", placeholder, className = "" }: TextCellProps) {
+export function TextCell({ value, onCommit, row, col, label, disabled, type = "text", placeholder, className = "", multiline = false }: TextCellProps) {
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -48,7 +51,8 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
     }
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    if (e.key === "Enter" && multiline && (e.shiftKey || e.altKey)) return; // newline
     if (e.key === "Enter") {
       e.preventDefault();
       if (!focusCell(e.shiftKey ? row - 1 : row + 1, col)) e.currentTarget.blur();
@@ -57,6 +61,26 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
       e.currentTarget.blur();
     }
   }
+
+  if (multiline)
+    return (
+      <AutoTextarea
+        data-cell={`${row}:${col}`}
+        aria-label={label}
+        value={editing ? draft : value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onFocus={() => {
+          setDraft(value);
+          setEditing(true);
+          setInvalid(false);
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={onKeyDown}
+        className={`${cellClass} resize-none overflow-hidden whitespace-pre-wrap ${invalid ? "bg-live/10 shadow-[inset_0_0_0_2px_var(--live)]" : ""} ${className}`}
+      />
+    );
 
   return (
     <input
@@ -74,7 +98,7 @@ export function TextCell({ value, onCommit, row, col, label, disabled, type = "t
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={onKeyDown}
-      className={`${cellClass} ${invalid ? "bg-live/10 ring-2 ring-live" : ""} ${className}`}
+      className={`${cellClass} ${invalid ? "bg-live/10 shadow-[inset_0_0_0_2px_var(--live)]" : ""} ${className}`}
     />
   );
 }
@@ -109,4 +133,16 @@ export function SelectCell({ value, options, onCommit, row, col, label, disabled
       ))}
     </select>
   );
+}
+
+/** A one-row textarea that grows with its content, so long cell text wraps like a spreadsheet. */
+function AutoTextarea(props: ComponentProps<"textarea">) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [props.value]);
+  return <textarea ref={ref} rows={1} {...props} />;
 }

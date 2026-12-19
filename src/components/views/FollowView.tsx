@@ -82,6 +82,7 @@ export function FollowView({ initial, load }: { initial: ViewData; load: ViewLoa
           </thead>
           <tbody>
             {data.items.map((item, idx) => {
+              if ((item as { hidden?: boolean }).hidden) return null; // hidden rows stay out of show views
               const timing = show.timings[idx];
               const isCurrent = idx === show.currentIndex;
               const isNext = idx === show.nextIndex;

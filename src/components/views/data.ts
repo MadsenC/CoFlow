@@ -12,7 +12,7 @@ export async function memberViewData(supabase: Client, rundownId: string): Promi
   const [{ data: rundown }, { data: columns }, { data: items }, { data: live }] = await Promise.all([
     supabase.from("rundowns").select("id, name, project_id, scheduled_start, target_end, status").eq("id", rundownId).maybeSingle(),
     supabase.from("rundown_columns").select("id, name, type, position").eq("rundown_id", rundownId).eq("hidden", false),
-    supabase.from("rundown_items").select("id, kind, title, duration_seconds, notes, cells, position, color, hard_start").eq("rundown_id", rundownId),
+    supabase.from("rundown_items").select("id, kind, title, duration_seconds, notes, cells, position, color, hard_start, title_row, floated, locked, hidden").eq("rundown_id", rundownId),
     supabase.from("rundown_live_state").select("current_item_id, item_started_at, accumulated_offset_seconds").eq("rundown_id", rundownId).maybeSingle(),
   ]);
   if (!rundown) return null;

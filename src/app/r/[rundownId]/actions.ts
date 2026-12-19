@@ -18,7 +18,8 @@ function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): 
   return out;
 }
 
-function validItemExtras(row: { color?: unknown; hard_start?: unknown }) {
+function validItemExtras(row: { color?: unknown; hard_start?: unknown; title_row?: unknown; floated?: unknown; locked?: unknown; hidden?: unknown }) {
+  for (const flag of [row.title_row, row.floated, row.locked, row.hidden]) if (flag !== undefined && typeof flag !== "boolean") return false;
   if (row.color != null && !(ROW_COLORS as readonly unknown[]).includes(row.color)) return false;
   if (row.hard_start != null && (typeof row.hard_start !== "string" || Number.isNaN(Date.parse(row.hard_start)))) return false;
   return true;
@@ -59,9 +60,13 @@ export async function insertItem(
     cells?: Json;
     color?: RowColor | null;
     hard_start?: string | null;
+    title_row?: boolean;
+    floated?: boolean;
+    locked?: boolean;
+    hidden?: boolean;
   },
 ): Promise<ActionResult> {
-  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start"] as const);
+  const row = pick(input, ["id", "position", "kind", "title", "duration_seconds", "notes", "cells", "color", "hard_start", "title_row", "floated", "locked", "hidden"] as const);
   if (!validItemExtras(row)) return { error: "Invalid row color or start time." };
   if (row.duration_seconds !== undefined && !validDuration(row.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();
@@ -69,7 +74,7 @@ export async function insertItem(
 }
 
 export async function updateItem(id: string, input: ItemPatch): Promise<ActionResult> {
-  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start"] as const);
+  const patch = pick(input, ["position", "kind", "title", "duration_seconds", "notes", "color", "hard_start", "title_row", "floated", "locked", "hidden"] as const);
   if (!validItemExtras(patch)) return { error: "Invalid row color or start time." };
   if (patch.duration_seconds !== undefined && !validDuration(patch.duration_seconds)) return { error: "Invalid duration." };
   const { supabase, userId } = await requireUser();

@@ -91,6 +91,10 @@ export type RundownItem = {
   cells: Json;
   color: RowColor | null;
   hard_start: string | null;
+  title_row: boolean;
+  floated: boolean;
+  locked: boolean;
+  hidden: boolean;
   updated_by: string | null;
   created_at: string;
   updated_at: string;

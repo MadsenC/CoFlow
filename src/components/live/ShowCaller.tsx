@@ -220,6 +220,7 @@ export function ShowCaller({ initial, me, canCall, timeZone, names }: Props) {
 
       <ol className="mx-auto max-w-6xl px-6 py-6">
         {items.map((item, index) => {
+          if ((item as { hidden?: boolean }).hidden) return null; // hidden rows stay out of show views
           const t = timings[index];
           const isCurrent = item.id === currentId;
           const isNext = item.id === nextId;

@@ -54,6 +54,7 @@ export function PrintView({ data }: { data: ViewData }) {
           {(() => {
             let n = 0;
             return data.items.map((item, idx) => {
+              if ((item as { hidden?: boolean }).hidden) return null; // hidden rows stay out of show views
               if (item.kind === "header") {
                 return (
                   <tr key={item.id} className="break-inside-avoid border-b border-neutral-400 bg-neutral-200 print:bg-neutral-200">

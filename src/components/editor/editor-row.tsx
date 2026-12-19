@@ -1,0 +1,570 @@
+"use client";
+
+// One rundown row, its actions menu and the small popover they share with the toolbar.
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import type { Json, RowColor } from "@/lib/database.types";
+import { formatClock, formatDuration, parseDuration, withClockTime, type ItemTiming } from "@/lib/timing";
+import { SelectCell, TextCell } from "./cells";
+import { cellsOf, dropdownOptions, type EditorColumn, type EditorItem, type ItemPatch } from "./rundown-state";
+
+export const ROW_COLORS: Record<RowColor, { label: string; hex: string; ink: string }> = {
+  red: { label: "Red", hex: "#e5484d", ink: "#ffffff" },
+  orange: { label: "Orange", hex: "#f76b15", ink: "#ffffff" },
+  yellow: { label: "Yellow", hex: "#ffc53d", ink: "#1c1917" },
+  green: { label: "Green", hex: "#30a46c", ink: "#ffffff" },
+  blue: { label: "Blue", hex: "#0090ff", ink: "#ffffff" },
+  purple: { label: "Purple", hex: "#8e4ec6", ink: "#ffffff" },
+  gray: { label: "Gray", hex: "#6f6e77", ink: "#ffffff" },
+};
+
+/** Row background as an opaque color, so sticky cells can paint it without showing what scrolls under them. */
+function rowStyle(item: EditorItem, selected: boolean, isLive: boolean): CSSProperties {
+  const isBand = item.kind === "header";
+  const color = item.color ? ROW_COLORS[item.color] : null;
+  let bg: string;
+  let fg: string | undefined;
+  if (isBand && color) {
+    bg = color.hex;
+    fg = color.ink;
+  } else if (isBand && item.title_row) {
+    bg = "var(--fg)";
+    fg = "var(--bg)";
+  } else if (isBand) {
+    bg = "var(--surface-2)";
+  } else if (color) {
+    bg = `color-mix(in oklab, ${color.hex} 18%, var(--bg))`;
+  } else {
+    bg = "var(--bg)";
+  }
+  if (isLive) bg = `color-mix(in oklab, var(--live) 16%, ${bg})`;
+  if (selected) bg = `color-mix(in oklab, var(--accent) ${isBand && (color || item.title_row) ? 22 : 12}%, ${bg})`;
+  return { "--row-bg": bg, color: fg } as CSSProperties;
+}
+
+export type RowActions = {
+  insert: (where: "above" | "below", kind: "item" | "header", titleRow?: boolean) => void;
+  duplicate: () => void;
+  copy: () => void;
+  cut: () => void;
+  paste: (() => void) | null;
+  patch: (patch: ItemPatch) => void;
+  remove: () => void;
+};
+
+export type RowProps = {
+  item: EditorItem;
+  index: number;
+  number: string;
+  timing: ItemTiming;
+  segmentTotal: number | undefined;
+  columns: EditorColumn[];
+  editable: boolean;
+  timeZone: string;
+  isLive: boolean;
+  selected: boolean;
+  fresh: boolean;
+  collapsed: boolean | null;
+  onToggleCollapse: () => void;
+  onSelect: () => void;
+  patchItem: (item: EditorItem, patch: ItemPatch) => void;
+  setCell: (item: EditorItem, columnId: string, value: Json | null) => void;
+  actions: RowActions;
+};
+
+export function Row({
+  item,
+  index,
+  number,
+  timing,
+  segmentTotal,
+  columns,
+  editable,
+  timeZone,
+  isLive,
+  selected,
+  fresh,
+  collapsed,
+  onToggleCollapse,
+  onSelect,
+  patchItem,
+  setCell,
+  actions,
+}: RowProps) {
+  const isBand = item.kind === "header";
+  const isTitle = isBand && Boolean(item.title_row);
+  const locked = Boolean(item.locked);
+  const canEdit = editable && !locked;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !canEdit });
+  const label = item.title || (isTitle ? "title" : isBand ? "segment" : `row ${number}`);
+  const cells = cellsOf(item);
+  const isHard = !isBand && !item.floated && item.hard_start != null;
+  const showProjected = !item.floated && timing.projectedStart != null && timing.plannedStart != null && Math.abs(timing.projectedStart - timing.plannedStart) >= 1000;
+  const pad = isTitle ? "py-4" : isBand ? "py-2.5" : "py-1";
+
+  // Sticky cells need the row color painted on them; every cell shares it through --row-bg.
+  const cell = `border-b border-line bg-[var(--row-bg)] transition-colors duration-150 ${pad}`;
+  const stickyNumber = `sticky left-0 z-10 ${cell}`;
+  const stickyTitle = `sticky left-16 z-10 ${cell} shadow-[1px_0_0_var(--line)]`;
+
+  return (
+    <tr
+      ref={setNodeRef}
+      data-row={item.id}
+      style={{ ...rowStyle(item, selected, isLive), transform: CSS.Translate.toString(transform), transition }}
+      onPointerDown={(e) => {
+        if (!(e.target as HTMLElement).closest("input,textarea,select,button")) onSelect();
+      }}
+      className={`group ${isBand ? "align-middle" : "align-top"} ${item.hidden ? "opacity-45" : ""} ${fresh ? "animate-row-in" : ""} ${
+        isDragging ? "relative z-30 shadow-2xl shadow-black/25" : ""
+      }`}
+    >
+      <td className={`${stickyNumber} px-1`}>
+        <div className="flex items-start gap-0.5">
+          {canEdit ? (
+            <button
+              ref={setActivatorNodeRef}
+              {...attributes}
+              {...listeners}
+              aria-label={`Move ${label}`}
+              className={`mt-1 cursor-grab touch-none rounded px-0.5 text-xs leading-6 opacity-0 transition-opacity group-hover:opacity-50 hover:!opacity-100 ${isBand ? "self-center" : ""}`}
+            >
+              ⠿
+            </button>
+          ) : (
+            <span className="w-3.5" />
+          )}
+          <button
+            type="button"
+            onClick={onSelect}
+            aria-label={`Select ${label}`}
+            aria-pressed={selected}
+            className={`mt-0.5 flex min-w-9 items-center justify-center gap-1 rounded-md px-1.5 font-semibold tabular-nums transition-colors ${
+              isTitle ? "text-lg" : isBand ? "text-base" : "text-sm opacity-70"
+            } ${selected ? "bg-accent text-accent-fg !opacity-100" : "hover:bg-black/5 dark:hover:bg-white/10"} ${isBand ? "self-center" : "leading-7"}`}
+          >
+            {number}
+            {locked && <LockIcon />}
+          </button>
+          {isLive && <span className="absolute inset-y-1 left-0 w-1 rounded-r bg-live" aria-hidden />}
+        </div>
+      </td>
+
+      <td className={`${stickyTitle} pr-1`}>
+        <div className="flex items-start gap-1">
+          {collapsed != null && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label={collapsed ? `Expand ${label}` : `Collapse ${label}`}
+              aria-expanded={!collapsed}
+              className="mt-1 flex size-6 shrink-0 items-center justify-center self-center rounded-md transition-transform duration-200 hover:bg-black/10 dark:hover:bg-white/10"
+              style={{ transform: collapsed ? "rotate(-90deg)" : undefined }}
+            >
+              <Chevron />
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
+            <TextCell
+              value={item.title}
+              row={index}
+              col="title"
+              label={`Title of ${label}`}
+              placeholder={isTitle ? "Title" : isBand ? "Segment" : "Untitled"}
+              disabled={!canEdit}
+              multiline={!isBand}
+              className={isTitle ? "text-2xl font-bold tracking-tight italic" : isBand ? "text-base font-bold tracking-wide uppercase" : "font-medium"}
+              onCommit={(title) => patchItem(item, { title })}
+            />
+          </div>
+          {!isBand && (item.floated || item.hidden) && (
+            <span className="mt-1.5 flex shrink-0 gap-1">
+              {item.floated && <Badge>Floated</Badge>}
+              {item.hidden && <Badge>Hidden</Badge>}
+            </span>
+          )}
+        </div>
+      </td>
+
+      <td className={`${cell} px-2 font-mono text-xs tabular-nums`}>
+        {isTitle ? null : item.floated ? (
+          <span className="leading-8 opacity-50">—</span>
+        ) : isHard ? (
+          <div className="-mx-2 flex items-start">
+            <span className="mt-2 ml-1.5 text-[10px] text-accent" title="Fixed start time" aria-hidden>
+              ⊤
+            </span>
+            <TextCell
+              value={formatClock(Date.parse(item.hard_start!), timeZone)}
+              row={index}
+              col="start"
+              label={`Fixed start time of ${label}`}
+              disabled={!canEdit}
+              className="pl-1 font-semibold"
+              onCommit={(text) => {
+                const ms = withClockTime(Date.parse(item.hard_start!), text, timeZone);
+                if (ms == null) return false;
+                const iso = new Date(ms).toISOString();
+                if (iso !== new Date(item.hard_start!).toISOString()) patchItem(item, { hard_start: iso });
+              }}
+            />
+          </div>
+        ) : (
+          <div className={isBand ? "" : "pt-2"}>
+            {timing.plannedStart == null ? (
+              <span className="opacity-60" title="Offset from show start">
+                +{formatDuration(timing.offsetSeconds)}
+              </span>
+            ) : (
+              formatClock(timing.plannedStart, timeZone)
+            )}
+          </div>
+        )}
+        {isHard && timing.gapSeconds != null && timing.gapSeconds !== 0 && (
+          <div
+            className={`px-2 pb-1 ${timing.gapSeconds < 0 ? "font-semibold text-live" : "opacity-60"}`}
+            title={timing.gapSeconds < 0 ? "The rows before run into this fixed start" : "Open time before this fixed start"}
+          >
+            {timing.gapSeconds < 0 ? `${formatDuration(-timing.gapSeconds)} over` : `${formatDuration(timing.gapSeconds)} gap`}
+          </div>
+        )}
+        {showProjected && (
+          <div className={`px-0 pb-1 ${timing.projectedStart! > timing.plannedStart! ? "text-live" : "text-ok"}`} title="Projected start">
+            {formatClock(timing.projectedStart!, timeZone)}
+          </div>
+        )}
+      </td>
+
+      <td className={`${cell} font-mono tabular-nums`} colSpan={isBand ? columns.length + 2 : undefined}>
+        {isTitle ? null : isBand ? (
+          segmentTotal != null && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Chip label="Total">{formatDuration(segmentTotal)}</Chip>
+              {timing.plannedStart != null && (
+                <Chip label="Start → end">
+                  {formatClock(timing.plannedStart, timeZone, false)} → {formatClock(timing.plannedStart + segmentTotal * 1000, timeZone, false)}
+                </Chip>
+              )}
+            </div>
+          )
+        ) : (
+          <TextCell
+            value={formatDuration(item.duration_seconds)}
+            row={index}
+            col="duration"
+            label={`Duration of ${label}`}
+            disabled={!canEdit}
+            className={item.floated ? "italic opacity-60" : ""}
+            onCommit={(text) => {
+              const seconds = parseDuration(text);
+              if (seconds == null) return false;
+              if (seconds !== item.duration_seconds) patchItem(item, { duration_seconds: seconds });
+            }}
+          />
+        )}
+      </td>
+
+      {!isBand &&
+        columns.map((c) => (
+          <td key={c.id} className={`${cell} px-0.5`}>
+            <CustomCell column={c} value={cells[c.id]} row={index} label={`${c.name} for ${label}`} disabled={!canEdit} onCommit={(v) => setCell(item, c.id, v)} />
+          </td>
+        ))}
+
+      {!isBand && (
+        <td className={`${cell} px-0.5`}>
+          <TextCell value={item.notes} row={index} col="notes" label={`Notes for ${label}`} disabled={!canEdit} multiline onCommit={(notes) => patchItem(item, { notes })} />
+        </td>
+      )}
+
+      <td className={`${cell} px-1 text-right`}>
+        {editable && (
+          <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+            {canEdit && (
+              <IconButton label={`Insert row below ${label}`} onClick={() => actions.insert("below", "item")}>
+                +
+              </IconButton>
+            )}
+            <RowMenuButton item={item} label={label} canFix={!isBand && timing.plannedStart != null} actions={actions} />
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function Badge({ children }: { children: ReactNode }) {
+  return <span className="rounded-full bg-black/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase opacity-80 dark:bg-white/10">{children}</span>;
+}
+
+function Chip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-baseline gap-1.5 rounded-full bg-black/10 px-2.5 py-0.5 text-xs whitespace-nowrap dark:bg-black/25">
+      <span className="font-sans text-[9px] font-semibold tracking-widest uppercase opacity-70">{label}</span>
+      <span className="font-semibold">{children}</span>
+    </span>
+  );
+}
+
+function Chevron() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
+      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function IconButton({ label, onClick, expanded, children, buttonRef }: { label: string; onClick: () => void; expanded?: boolean; children: ReactNode; buttonRef?: RefObject<HTMLButtonElement | null> }) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-expanded={expanded}
+      onClick={onClick}
+      className="flex size-7 items-center justify-center rounded-md opacity-60 transition hover:bg-black/10 hover:opacity-100 aria-expanded:bg-black/10 aria-expanded:opacity-100 dark:hover:bg-white/10 dark:aria-expanded:bg-white/10"
+    >
+      {children}
+    </button>
+  );
+}
+
+function RowMenuButton({ item, label, canFix, actions }: { item: EditorItem; label: string; canFix: boolean; actions: RowActions }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <IconButton buttonRef={anchor} label={`More actions for ${label}`} onClick={() => setOpen((o) => !o)} expanded={open}>
+        ⋯
+      </IconButton>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
+        <RowActionsMenu item={item} canFix={canFix} actions={actions} onDone={() => setOpen(false)} />
+      </Popover>
+    </>
+  );
+}
+
+const SHORTCUT = { mod: "⌘" };
+
+/** The row actions, shared by each row's ⋯ menu and the toolbar's selection menu. */
+export function RowActionsMenu({ item, canFix, actions, onDone }: { item: EditorItem; canFix: boolean; actions: RowActions; onDone: () => void }) {
+  const isBand = item.kind === "header";
+  const locked = Boolean(item.locked);
+  const isHard = item.hard_start != null;
+  const run = (fn: () => void) => () => {
+    fn();
+    onDone();
+  };
+  const m = SHORTCUT.mod;
+
+  return (
+    <div role="menu" className="w-64">
+      <MenuItem onClick={run(actions.cut)} disabled={locked} shortcut={`${m}X`}>
+        Cut row
+      </MenuItem>
+      <MenuItem onClick={run(actions.copy)} shortcut={`${m}C`}>
+        Copy row
+      </MenuItem>
+      {actions.paste && (
+        <MenuItem onClick={run(actions.paste)} shortcut={`${m}V`}>
+          Paste row below
+        </MenuItem>
+      )}
+      <MenuItem onClick={run(actions.duplicate)} shortcut={`${m}D`}>
+        Duplicate row
+      </MenuItem>
+      <Divider />
+      <div className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-widest text-muted uppercase">Highlight</div>
+      <div className="flex items-center gap-1.5 px-3 pb-2">
+        <Swatch active={item.color == null} label="No highlight" onClick={run(() => actions.patch({ color: null }))} style={{ background: "var(--bg)" }} />
+        {(Object.keys(ROW_COLORS) as RowColor[]).map((c) => (
+          <Swatch key={c} active={item.color === c} label={ROW_COLORS[c].label} onClick={run(() => actions.patch({ color: c }))} style={{ background: ROW_COLORS[c].hex }} />
+        ))}
+      </div>
+      <Divider />
+      {!isBand && (
+        <>
+          <MenuItem onClick={run(() => actions.patch({ hard_start: isHard ? null : "fix" }))} disabled={locked || (!isHard && !canFix)} hint={!isHard && !canFix ? "Set the rundown start first" : undefined}>
+            {isHard ? "Let start time follow" : "Fix start time"}
+          </MenuItem>
+          <MenuItem onClick={run(() => actions.patch({ floated: !item.floated }))} disabled={locked} hint="Leave out of timing">
+            {item.floated ? "Unfloat row" : "Float row"}
+          </MenuItem>
+        </>
+      )}
+      <MenuItem onClick={run(() => actions.patch({ locked: !locked }))} shortcut={`${m}⇧L`}>
+        {locked ? "Unlock row" : "Lock row"}
+      </MenuItem>
+      <MenuItem onClick={run(() => actions.patch({ hidden: !item.hidden }))} disabled={locked} hint="Hidden from show views">
+        {item.hidden ? "Show row" : "Hide row"}
+      </MenuItem>
+      {isBand ? (
+        <>
+          <MenuItem onClick={run(() => actions.patch({ title_row: !item.title_row }))} disabled={locked}>
+            {item.title_row ? "Convert to segment" : "Convert to title row"}
+          </MenuItem>
+          <MenuItem onClick={run(() => actions.patch({ kind: "item", title_row: false }))} disabled={locked}>
+            Convert to item
+          </MenuItem>
+        </>
+      ) : (
+        <MenuItem onClick={run(() => actions.patch({ kind: "header", hard_start: null, floated: false }))} disabled={locked}>
+          Convert to segment
+        </MenuItem>
+      )}
+      <Divider />
+      <MenuItem onClick={run(() => actions.insert("above", "item"))} shortcut={`${m}⇧↑`}>
+        Insert row above
+      </MenuItem>
+      <MenuItem onClick={run(() => actions.insert("below", "item"))} shortcut={`${m}⇧↓`}>
+        Insert row below
+      </MenuItem>
+      <MenuItem onClick={run(() => actions.insert("below", "header"))}>Insert segment below</MenuItem>
+      <MenuItem onClick={run(() => actions.insert("above", "header", true))}>Insert title row above</MenuItem>
+      <Divider />
+      <MenuItem onClick={run(actions.remove)} disabled={locked} danger shortcut="⌫">
+        Delete row
+      </MenuItem>
+    </div>
+  );
+}
+
+function MenuItem({ children, onClick, disabled, danger, shortcut, hint }: { children: ReactNode; onClick: () => void; disabled?: boolean; danger?: boolean; shortcut?: string; hint?: string }) {
+  return (
+    <button
+      role="menuitem"
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={hint}
+      className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-1.5 text-left text-sm transition-colors disabled:pointer-events-none disabled:opacity-40 ${
+        danger ? "text-live hover:bg-live/10" : "text-fg hover:bg-surface-3"
+      }`}
+    >
+      <span>{children}</span>
+      {shortcut && <kbd className="font-sans text-xs text-faint">{shortcut}</kbd>}
+    </button>
+  );
+}
+
+function Divider() {
+  return <div className="my-1 h-px bg-line" />;
+}
+
+function Swatch({ active, label, onClick, style }: { active: boolean; label: string; onClick: () => void; style: CSSProperties }) {
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={active}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      style={style}
+      className={`size-6 rounded-full border border-black/10 transition-transform hover:scale-110 dark:border-white/15 ${active ? "ring-2 ring-accent ring-offset-2 ring-offset-surface-2" : ""}`}
+    />
+  );
+}
+
+/**
+ * A floating panel rendered into <body>, positioned under its anchor. Living outside the
+ * grid's scroll container means rounded, overflow-clipped containers never cut it off.
+ */
+export function Popover({ anchor, open, onClose, align = "start", children }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; align?: "start" | "end"; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const a = anchor.current?.getBoundingClientRect();
+      const p = panel.current;
+      if (!a || !p) return;
+      const width = p.offsetWidth;
+      const height = p.offsetHeight;
+      let left = align === "end" ? a.right - width : a.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+      let top = a.bottom + 6;
+      if (top + height > window.innerHeight - 8) top = Math.max(8, a.top - height - 6);
+      setPos({ top, left });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, anchor, align]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !anchor.current?.contains(t)) onClose();
+    };
+    // Capture phase, so Escape closes only this menu and doesn't also clear the row selection.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open, onClose, anchor]);
+
+  if (!open) return null;
+  return createPortal(
+    <div
+      ref={panel}
+      style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
+      className="fixed z-50 max-h-[80vh] animate-pop-in overflow-auto rounded-xl border border-line-strong bg-surface-2 p-1.5 text-fg shadow-2xl shadow-black/20"
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+function CustomCell({ column, value, row, label, disabled, onCommit }: { column: EditorColumn; value: Json | undefined; row: number; label: string; disabled: boolean; onCommit: (value: Json | null) => void }) {
+  const text = value == null ? "" : String(value);
+  if (column.type === "dropdown")
+    return <SelectCell value={text} options={dropdownOptions(column)} row={row} col={column.id} label={label} disabled={disabled} onCommit={(v) => onCommit(v || null)} />;
+  return (
+    <TextCell
+      value={text}
+      row={row}
+      col={column.id}
+      label={label}
+      disabled={disabled}
+      multiline={column.type === "text"}
+      type={column.type === "number" ? "number" : column.type === "time" ? "time" : "text"}
+      onCommit={(v) => {
+        const trimmed = v.trim();
+        if (!trimmed) return onCommit(null);
+        if (column.type === "number") {
+          const n = Number(trimmed);
+          if (!Number.isFinite(n)) return false;
+          return onCommit(n);
+        }
+        onCommit(trimmed);
+      }}
+    />
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3 shrink-0" role="img" aria-label="Locked">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
