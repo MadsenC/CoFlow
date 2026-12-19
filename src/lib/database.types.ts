@@ -202,7 +202,7 @@ export type Database = {
       rundown_items: Table<RundownItem, "rundown_id" | "position">;
       rundown_live_state: Table<RundownLiveState, "rundown_id">;
       guest_links: Table<GuestLink, "rundown_id">;
-      // 20261219070000_event_resources.sql; workspace_id is filled from the project by a trigger.
+      // 20261219080000_event_resources.sql; workspace_id is filled from the project by a trigger.
       event_crew: Table<EventCrew, "project_id" | "name">;
       event_folders: Table<EventFolder, "project_id" | "name">;
       event_files: Table<EventFile, "project_id" | "name" | "storage_path">;

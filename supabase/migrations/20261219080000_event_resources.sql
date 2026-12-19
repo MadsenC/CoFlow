@@ -7,8 +7,9 @@
 --      so storage policies can check membership from the first path segment.
 
 alter table public.projects add column logo_path text;
-alter table public.rundowns add column is_template boolean not null default false;
-create index rundowns_templates_idx on public.rundowns (workspace_id) where is_template;
+-- 20261219070000_cell_styles_templates (rundown editor) adds the same column; keep both safe in either order.
+alter table public.rundowns add column if not exists is_template boolean not null default false;
+create index if not exists rundowns_templates_idx on public.rundowns (workspace_id) where is_template;
 
 create table public.event_crew (
   id uuid primary key default gen_random_uuid(),
