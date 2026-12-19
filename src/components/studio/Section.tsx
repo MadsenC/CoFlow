@@ -19,8 +19,10 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <details open={defaultOpen} className="group/section mb-6 overflow-hidden rounded-2xl border border-line bg-bg">
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 bg-surface-2/70 px-5 py-3 select-none hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+    // No overflow-hidden here: it would clip row menus that open past the card's edge. The header and
+    // the last row round their own corners instead.
+    <details open={defaultOpen} className="group/section mb-6 rounded-2xl border border-line bg-bg">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-2xl bg-surface-2/70 px-5 py-3 select-none group-open/section:rounded-b-none hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
         <svg viewBox="0 0 16 16" className="size-3.5 text-muted transition-transform duration-200 group-open/section:rotate-0 -rotate-90" aria-hidden>
           <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -28,7 +30,7 @@ export function Section({
         {count != null && <Chip>{count}</Chip>}
         {meta}
       </summary>
-      <div className="border-t border-line">{children}</div>
+      <div className="rounded-b-2xl border-t border-line [&>:last-child]:rounded-b-2xl [&>ul:last-child>li:last-child]:rounded-b-2xl">{children}</div>
     </details>
   );
 }
