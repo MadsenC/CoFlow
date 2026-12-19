@@ -34,5 +34,5 @@ export function Callback() {
     }
   }, []);
 
-  return <p className="text-neutral-600">{failed ? "That sign-in link didn't work." : "Signing you in…"}</p>;
+  return <p className="text-muted">{failed ? "That sign-in link didn't work." : "Signing you in…"}</p>;
 }
