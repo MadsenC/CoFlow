@@ -65,6 +65,10 @@ Live code lives in `src/lib/realtime/` (hooks and pure helpers) and `src/compone
 - Show calling goes through RPCs that stamp times with the database clock and lock the live-state row: `live_next`, `live_back` (undoes the last cue exactly, else cues the previous item), `live_cue(rid, target)` (jump; `null` ends the show), `live_reset`, `live_take_control`, `live_release_control`. Only the current caller may cue; any editor can take control.
 - Pages: `/r/[id]/call` (show caller and live follow for members) and `/r/[id]/share` (guest links). `LiveNav` links editor, call and share pages.
 
+## Duplication
+
+`duplicate_rundown(src, new_name?, target_project?)` and `duplicate_project(src, new_name?)` copy content in one transaction, remapping custom cell values to the new column ids. They run as the caller, so RLS limits them to owners and editors.
+
 ## Code layout
 
 | Path | What lives there |
@@ -75,5 +79,7 @@ Live code lives in `src/lib/realtime/` (hooks and pure helpers) and `src/compone
 | `src/lib/auth.ts` | `requireUser()`, `getRole()`, `canEdit()` |
 | `src/lib/timing.ts`, `ordering.ts` | Shared pure logic |
 | `src/components/ui.tsx` | Minimal shared UI primitives |
+| `src/components/views/` | Show views (follow, timer, display, print) shared by `/r/[id]/(follow\|timer\|display\|print)` and `/g/[token]`. `useLiveView` refetches on `useRundownPings` and ticks `useServerClock` time; `data.ts` loads members' and guests' data into one `ViewData` shape. |
+| `src/lib/show-views.ts` | Pure helpers for the views: clock offset, now/next, timer colours, time-zone formatting |
 
 Next.js 16 note: this version has breaking changes from older Next.js (proxy instead of middleware, async `params`/`cookies`, Cache Components on). Read `node_modules/next/dist/docs/` before using an unfamiliar API.

@@ -1,5 +1,8 @@
 import { notFound } from "next/navigation";
-import { Button, Input, List, ListLink, Page } from "@/components/ui";
+import Link from "next/link";
+import { Button, Input, List, Page } from "@/components/ui";
+import { duplicateProject, duplicateRundown } from "@/components/views/actions";
+import { ViewLinks } from "@/components/views/ViewLinks";
 import { canEdit, getRole, requireUser } from "@/lib/auth";
 import { createRundown } from "./actions";
 
@@ -14,11 +17,30 @@ export default async function ProjectPage({ params }: PageProps<"/p/[projectId]"
   ]);
 
   return (
-    <Page title={project.name} back={{ href: `/w/${project.workspace_id}`, label: "Projects" }}>
+    <Page
+      title={project.name}
+      back={{ href: `/w/${project.workspace_id}`, label: "Projects" }}
+      actions={
+        canEdit(role) && (
+          <form action={duplicateProject.bind(null, projectId)}>
+            <button type="submit" className="text-sm text-neutral-500 hover:text-neutral-900">Duplicate project</button>
+          </form>
+        )
+      }
+    >
       <h2 className="mb-3 text-sm font-medium text-neutral-500">Rundowns</h2>
       <List empty="No rundowns yet.">
         {(rundowns ?? []).map((r) => (
-          <ListLink key={r.id} href={`/r/${r.id}`} title={r.name} meta={r.status} />
+          <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+            <Link href={`/r/${r.id}`} className="mr-auto font-medium hover:underline">{r.name}</Link>
+            <span className="text-sm text-neutral-500">{r.status}</span>
+            <ViewLinks rundownId={r.id} />
+            {canEdit(role) && (
+              <form action={duplicateRundown.bind(null, r.id)}>
+                <button type="submit" className="text-sm text-neutral-500 hover:text-neutral-900">Duplicate</button>
+              </form>
+            )}
+          </li>
         ))}
       </List>
       {canEdit(role) && (
