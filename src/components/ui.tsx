@@ -1,4 +1,4 @@
-// Shared UI primitives in CoFlow's dark theme. Keep the names stable; other workstreams import them.
+// Shared UI primitives in CoFlow's "Studio" look (light and dark). Keep the names stable; other workstreams import them.
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { ThemeToggle } from "./ThemeToggle";
@@ -42,6 +42,7 @@ export function AppBar({ crumbs = [], right }: { crumbs?: { href: string; label:
 
 export function Page({
   title,
+  eyebrow,
   subtitle,
   back,
   crumbs,
@@ -50,6 +51,8 @@ export function Page({
   children,
 }: {
   title: string;
+  /** Small uppercase label above the title, e.g. "Workspace". */
+  eyebrow?: ReactNode;
   subtitle?: ReactNode;
   back?: { href: string; label: string };
   crumbs?: { href: string; label: string }[];
@@ -60,16 +63,19 @@ export function Page({
   return (
     <>
       <AppBar crumbs={crumbs ?? (back ? [back] : [])} right={barRight} />
-      <main className="mx-auto w-full max-w-6xl px-6 py-10">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{title}</h1>
-            {subtitle && <div className="mt-1 text-sm text-muted">{subtitle}</div>}
+      <div className="flex-1 bg-surface">
+        <main className="mx-auto w-full max-w-6xl animate-fade-in px-6 py-10">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              {eyebrow && <div className="mb-1.5 text-[11px] font-semibold tracking-widest text-faint uppercase">{eyebrow}</div>}
+              <h1 className="truncate text-3xl font-semibold tracking-tight">{title}</h1>
+              {subtitle && <div className="mt-1.5 text-sm text-muted">{subtitle}</div>}
+            </div>
+            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
           </div>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
-        </div>
-        {children}
-      </main>
+          {children}
+        </main>
+      </div>
     </>
   );
 }
@@ -80,6 +86,13 @@ export const buttonStyles = {
   secondary: `${base} border border-line-strong bg-surface-2 text-fg hover:bg-surface-3`,
   ghost: `${base} text-muted hover:bg-surface-2 hover:text-fg`,
   danger: `${base} text-live hover:bg-live/10`,
+};
+/** Rounded "pill" buttons, as used across the rundown editor's toolbar. */
+const pill = base.replace("rounded-md px-3", "rounded-full px-3.5");
+export const pillStyles = {
+  primary: `${pill} bg-fg text-bg hover:bg-fg/85`,
+  secondary: `${pill} border border-line bg-bg text-fg hover:bg-surface-2`,
+  ghost: `${pill} text-muted hover:bg-surface-2 hover:text-fg`,
 };
 
 export function Button({ className = "", variant = "primary", ...props }: ComponentProps<"button"> & { variant?: keyof typeof buttonStyles }) {
@@ -97,13 +110,13 @@ export function Select({ className = "", ...props }: ComponentProps<"select">) {
 }
 
 export function Card({ className = "", ...props }: ComponentProps<"div">) {
-  return <div className={`rounded-xl border border-line bg-surface ${className}`} {...props} />;
+  return <div className={`rounded-2xl border border-line bg-bg ${className}`} {...props} />;
 }
 
 export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-xs font-semibold tracking-wider text-muted uppercase">{children}</h2>
+      <h2 className="text-[11px] font-semibold tracking-widest text-muted uppercase">{children}</h2>
       {right}
     </div>
   );
@@ -111,8 +124,8 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
 
 export function List({ children, empty }: { children: ReactNode[]; empty: string }) {
   if (children.length === 0)
-    return <p className="rounded-xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-muted">{empty}</p>;
-  return <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">{children}</ul>;
+    return <EmptyState>{empty}</EmptyState>;
+  return <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-bg">{children}</ul>;
 }
 
 export function ListLink({ href, title, meta, icon }: { href: string; title: string; meta?: ReactNode; icon?: ReactNode }) {
@@ -126,6 +139,11 @@ export function ListLink({ href, title, meta, icon }: { href: string; title: str
       </Link>
     </li>
   );
+}
+
+/** Dashed placeholder box for empty lists. */
+export function EmptyState({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <div className={`rounded-2xl border border-dashed border-line-strong px-6 py-12 text-center text-sm text-muted ${className}`}>{children}</div>;
 }
 
 /** Two-letter badge used as an icon for workspaces, events and people. */
@@ -147,7 +165,7 @@ export function SignOut({ email }: { email?: string | null }) {
   return (
     <form action="/auth/signout" method="post" className="flex items-center gap-3 text-sm">
       {email && <span className="hidden text-muted sm:inline">{email}</span>}
-      <button className={buttonStyles.ghost}>Sign out</button>
+      <button className={pillStyles.ghost}>Sign out</button>
     </form>
   );
 }

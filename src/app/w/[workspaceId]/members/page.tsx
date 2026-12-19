@@ -25,7 +25,7 @@ export default async function MembersPage({ params }: PageProps<"/w/[workspaceId
 
   return (
     <Page title="Members" back={{ href: `/w/${workspaceId}`, label: "Workspace" }}>
-      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+      <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-bg">
         {(members ?? []).map((m) => (
           <li key={m.user_id} className="flex items-center justify-between gap-3 px-4 py-3">
             <span>{nameOf(m.user_id)}{m.user_id === userId && " (you)"}</span>
